@@ -1109,6 +1109,28 @@ def download_audio(url, save_dir, bitrate, progress_hook, time_range=None, cooki
     return info, _final_path(info, save_dir, ".mp3"), used_fallback
 
 
+def extras_ydl_opts(time_range=None):
+    """What makes a download complete and quick: the cover and English subtitles inside the file, and aria2's
+    parallel connections for a single big file (streams split in pieces already download in parallel)."""
+    from .. import config
+    opts = {
+        "writethumbnail": True,
+        "writesubtitles": True,
+        "subtitleslangs": ["en.*", "-live_chat"],
+        "postprocessors": [{"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False},
+                           {"key": "EmbedThumbnail", "already_have_thumbnail": False}],
+    }
+    if config.ARIA2_PATH and not time_range:
+        opts["external_downloader"] = {"http": config.ARIA2_PATH}
+        opts["external_downloader_args"] = {"aria2c": ["-x", "8", "-s", "8", "-k", "1M", "--file-allocation=none",
+                                                        "--console-log-level=warn"]}
+    return opts
+
+
+_EXTRAS = ("writethumbnail", "writesubtitles", "subtitleslangs", "postprocessors", "external_downloader",
+           "external_downloader_args")
+
+
 def download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
     """Returns (info, merged_mkv_path_or_None, used_fallback_client_or_None)."""
     outtmpl = _outtmpl(save_dir, url, name)
@@ -1131,10 +1153,20 @@ def download_video(url, save_dir, height, progress_hook, time_range=None, cookie
         "outtmpl": outtmpl,
         "progress_hooks": [progress_hook],
         "merge_output_format": "mkv",  # always merge into mkv first: universally compatible
+        **extras_ydl_opts(time_range),
     }
     try:
         try:
-            info, used_fallback = run_with_client_fallback(opts, url)
+            try:
+                info, used_fallback = run_with_client_fallback(opts, url)
+            except yt_dlp.utils.DownloadError as e:
+                # a subtitle, the cover or aria2 failing never costs the video: once more, plain
+                msg = str(e).lower()
+                if not any(w in msg for w in ("subtitle", "thumbnail", "aria2", "external", "embed")):
+                    raise
+                logger.info("Extras failed for %s (%s); downloading it plain", url, str(e)[:160])
+                opts = {k: v for k, v in opts.items() if k not in _EXTRAS}
+                info, used_fallback = run_with_client_fallback(opts, url)
         except yt_dlp.utils.DownloadError as e:
             if not (time_range and _ffmpeg_failed(e)):
                 raise

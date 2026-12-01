@@ -129,6 +129,8 @@ Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; ffmpeg.exe inside it. If the folder/file doesn't exist, this line is
 ; skipped automatically and the installer still works fine.
 Source: "vendor\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Check: not HaveLatestFFmpeg
+; aria2 (GPL-2.0, aria2.github.io): parallel connections for single big files
+Source: "vendor\aria2c.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; ...or the newer one fetched on the Ready page, once it has been checked
 ; (GetLatestFFmpeg). It is copied with the other files, under the normal
 ; progress bar.

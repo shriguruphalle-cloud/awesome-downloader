@@ -37,6 +37,9 @@ _ASSET_DIR = getattr(sys, "_MEIPASS", BASE_DIR) if IS_FROZEN else BASE_DIR
 ICON_PATH = os.path.join(_ASSET_DIR, "app_icon.ico")
 
 FFMPEG_BUNDLED_PATH = os.path.join(BASE_DIR, "ffmpeg.exe")
+# aria2: many connections at once for a single big file (installed beside the app; from vendor\ when run from source)
+ARIA2_PATH = next((p for p in (os.path.join(BASE_DIR, "aria2c.exe"), os.path.join(BASE_DIR, "vendor", "aria2c.exe"))
+                   if os.path.exists(p)), None)
 # Tried in order -- gyan.dev is the smaller, original source (and what the
 # app's old winget-based installer used), but it's a single small personal
 # site that can and does 503 under load (confirmed during development).
