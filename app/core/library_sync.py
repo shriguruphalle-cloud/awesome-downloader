@@ -61,6 +61,14 @@ def local_docs(taste, app_docs=None):
     return docs
 
 
+def lost_library(base, docs, gone):
+    """True when this sync would delete a large part of the library at once: more than 20 items and over a
+    third of what was last agreed. Real removals come a few at a time; this is a lost or unreadable library."""
+    known = sum(1 for k in base if k.split(SEP, 1)[0] in ("like", "playlist"))
+    lost = sum(1 for k in gone if k.split(SEP, 1)[0] in ("like", "playlist"))
+    return lost > 20 and lost * 3 > known
+
+
 def prepare(taste, app_docs=None, now_ms=None):
     """What changed here since the last sync: {"since": rev, "changes": [...], "first": bool}. On a phone that
     has never synced, nothing is sent yet ("first"): the server's library comes in first (apply), so a new
@@ -83,11 +91,21 @@ def prepare(taste, app_docs=None, now_ms=None):
         if base.get(k) != h:
             changes.append({"kind": kind, "key": key, "data": data, "updated": now - order[(kind, key)]})
             pending[k] = h
-    for k in list(base):
+    gone = [k for k in base if k.split(SEP, 1)[0] not in ("app", "taste") and tuple(k.split(SEP, 1)) not in docs]
+    if lost_library(base, docs, gone):
+        # the library here came up empty or mostly gone (a file that couldn't be read, storage cleared) --
+        # that is never "you deleted all this": start afresh, taking the account's library in first
+        st["pulled"] = False
+        st["base"] = {}
+        st["pending"] = {}
+        _save(st)
+        return {"since": 0, "changes": [], "first": True}
+    for k in gone:
         kind, key = k.split(SEP, 1)
-        if (kind, key) not in docs and kind != "app":
-            changes.append({"kind": kind, "key": key, "deleted": True, "updated": now})
-            pending[k] = None
+        changes.append({"kind": kind, "key": key, "deleted": True, "updated": now})
+        pending[k] = None
+    # an empty recently-played list never replaces the account's
+    changes = [c for c in changes if not (c["kind"] == "recent" and not c.get("data") and not c.get("deleted"))]
     st["pending"] = pending
     _save(st)
     return {"since": st["rev"], "changes": changes, "first": False}
