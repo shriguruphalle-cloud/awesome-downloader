@@ -1992,6 +1992,17 @@ class BrowserTab(QWidget):
         action.setDefaultWidget(row)
         return action
 
+    def _set_secure_dns(self, key):
+        """Names looked up over an encrypted connection: the app's downloads at once, the Browser's pages from its
+        next start (its engine takes the setting only when it starts)."""
+        from app.utils import secure_dns
+        if key == secure_dns.current():
+            return
+        browser_data.set_pref("secure_dns", key)
+        secure_dns.apply(key)
+        show_toast(self.pages, "Secure DNS %s. Restart the app for the Browser to use it; downloads use it now."
+                   % ("off" if key == "off" else "on: " + secure_dns.PROVIDERS[key][0]), kind="info", ms=8000)
+
     def _show_menu(self):
         t = self._t
         muted = t["text_muted"]
@@ -2051,6 +2062,15 @@ class BrowserTab(QWidget):
             act.setCheckable(True)
             act.setChecked(key == current_engine)
             act.triggered.connect(lambda _c=False, k=key: browser_data.set_search_engine(k))
+        from app.utils import secure_dns
+        dns = style_menu(menu.addMenu(icon("shield", muted), "Secure DNS"), t)
+        dns.setToolTipsVisible(True)
+        now = secure_dns.current()
+        for key, (label, _tpl, _ip) in secure_dns.PROVIDERS.items():
+            act = dns.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(key == now)
+            act.triggered.connect(lambda _c=False, k=key: self._set_secure_dns(k))
         restore = menu.addAction("Reopen tabs on start")
         restore.setCheckable(True)
         restore.setChecked(bool(browser_data.get_pref("restore_tabs", True)))

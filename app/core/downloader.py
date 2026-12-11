@@ -393,9 +393,14 @@ def fetch_info_with_sizes(url, cookies_from_browser=None):
                     return again, again_sizes
             except Exception:   # noqa: BLE001 -- the first answer's error stands
                 logger.info("The second try for %s failed too", url, exc_info=True)
+            if "youtube" in (info.get("extractor_key") or info.get("extractor") or "").lower():
+                raise yt_dlp.utils.DownloadError(
+                    "YouTube didn't hand over this video just now (it sometimes holds videos back while it "
+                    "checks for bots). Try again in a minute -- or sign in to YouTube in the Browser tab.")
             raise yt_dlp.utils.DownloadError(
-                "YouTube didn't hand over this video just now (it sometimes holds videos back while it checks "
-                "for bots). Try again in a minute -- or sign in to YouTube in the Browser tab.")
+                "This site didn't give a video for this link. Open the page in the Browser tab and press "
+                "Download there once it plays -- and if the site won't open at all, your network may be "
+                "blocking it: turn on Secure DNS in the Browser's menu.")
         return info, sizes
     finally:
         release_opts(opts)

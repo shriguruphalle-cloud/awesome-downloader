@@ -228,6 +228,10 @@ class Engine(QObject):
         opts.AreBrowserExtensionsEnabled = True
         # A ceiling on the page cache, which otherwise grows with browsing.
         opts.AdditionalBrowserArguments = "--disk-cache-size=%d" % (200 * 1024 * 1024)
+        from app.utils import secure_dns
+        dns = secure_dns.browser_args()
+        if dns:     # Secure DNS, chosen in the Browser's menu
+            opts.AdditionalBrowserArguments += " " + dns
         then(WV.CoreWebView2Environment.CreateAsync(None, self.user_data_dir, opts),
              self._on_env, self._on_env_failed)
 

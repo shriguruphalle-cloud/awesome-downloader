@@ -204,6 +204,8 @@ def main():
     if ui_state.get("last_tab") in labels:
         win.tabs.setCurrentIndex(labels.index(ui_state.get("last_tab")))
     win.tabs.currentChanged.connect(lambda i: ui_state.put("last_tab", win.tabs.tabText(i)))
+    from app.utils import secure_dns
+    secure_dns.apply()      # the Browser's Secure DNS choice, for the app's own downloads too
     win.show()
 
     # Flushes the torrent queue's current state to torrents.json before the
