@@ -333,6 +333,7 @@ class WebView2Widget(QWidget):
     acceleratorKey = Signal(object)       # the .NET event args
     externalUri = Signal(object)          # LaunchingExternalUriScheme args (magnet: ...)
     windowCloseRequested = Signal()       # the page called window.close()
+    mediaSeen = Signal(str, str)          # (a video stream's address, the page or frame that loaded it)
     loadProgress = Signal(int)            # 0-100, by navigation stage
     processFailed = Signal(str)
     navigationBlocked = Signal(str, object)   # a page stopped by nav_guard: (address, why)
@@ -415,6 +416,10 @@ class WebView2Widget(QWidget):
         core.DownloadStarting += lambda s, a: self.downloadStarting.emit(a)
         core.ContextMenuRequested += lambda s, a: self.contextMenuRequested.emit(a)
         core.WindowCloseRequested += lambda s, a: self.windowCloseRequested.emit()
+        try:
+            core.WebResourceResponseReceived += self._on_response
+        except Exception:   # noqa: BLE001 -- older runtimes: no stream catching
+            pass
         core.ProcessFailed += lambda s, a: self.processFailed.emit(str(a.ProcessFailedKind))
         try:
             core.LaunchingExternalUriScheme += lambda s, a: self.externalUri.emit(a)
@@ -689,6 +694,32 @@ class WebView2Widget(QWidget):
             self._script_tasks.append(self.core.AddScriptToExecuteOnDocumentCreatedAsync(js))
 
     # ---- navigation ----
+    _MEDIA_TYPES = ("video/", "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml")
+
+    def _on_response(self, _sender, args):
+        """A video stream that any frame of the page fetched (a player embedded from another site too): its
+        address, and the referer it was asked with -- many hosts serve it to that page only."""
+        try:
+            uri = str(args.Request.Uri)
+            low = uri.lower().split("?")[0]
+            ctype = ""
+            try:
+                ctype = str(args.Response.Headers.GetHeader("Content-Type") or "").lower()
+            except Exception:   # noqa: BLE001 -- no such header
+                pass
+            if not (low.endswith((".m3u8", ".mpd", ".mp4", ".webm", ".m4v")) or ctype.startswith(self._MEDIA_TYPES)):
+                return
+            if low.endswith((".ts", ".m4s")) or "/seg-" in low or "segment" in low:
+                return
+            referer = ""
+            try:
+                referer = str(args.Request.Headers.GetHeader("Referer") or "")
+            except Exception:   # noqa: BLE001
+                pass
+            self.mediaSeen.emit(uri, referer)
+        except Exception:   # noqa: BLE001 -- never let a watched request break the page
+            pass
+
     def load(self, url):
         self._url = url
         self._later(lambda: self.core.Navigate(url))

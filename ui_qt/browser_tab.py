@@ -828,6 +828,7 @@ class BrowserTab(QWidget):
         view.loadStarted.connect(lambda t=tab: self._on_load_started(t))
         view.loadProgress.connect(lambda v, t=tab: self._on_progress(t, v))
         view.loadFinished.connect(lambda ok, t=tab: self._on_load_finished(t, ok))
+        view.mediaSeen.connect(lambda u, r, t=tab: self._on_media_seen(t, u, r))
         view.iconChanged.connect(lambda pm, t=tab: self._on_icon(t, pm))
         view.historyChanged.connect(lambda t=tab: self._sync_toolbar() if t is self._cur else None)
         view.audibleChanged.connect(lambda on, t=tab: self._on_audio(t, audible=on))
@@ -1220,6 +1221,7 @@ class BrowserTab(QWidget):
             self._status_fast()
         tab.loading = True
         tab.has_video = False
+        tab.streams = []
         tab.pip = False
         tab.adguard = None
         tab.private_blocked = 0
@@ -1569,9 +1571,41 @@ class BrowserTab(QWidget):
       return {title: title, urls: out.filter(u => /v\.redd\.it|\.m3u8|\.mpd|\.mp4/i.test(u))};
     })()"""
 
+    def _on_media_seen(self, tab, uri, referer):
+        streams = getattr(tab, "streams", None)
+        if streams is None:
+            streams = tab.streams = []
+        if all(u != uri for u, _r in streams):
+            streams.append((uri, referer))
+            if len(streams) > 40:
+                del streams[0]
+
+    @staticmethod
+    def _best_stream(streams):
+        """The stream to download from what the page loaded: a playlist (HLS, DASH) over a single file -- its
+        master, which lists every quality, over one quality's own -- and the latest of a kind."""
+        def rank(item):
+            low = item[0].lower().split("?")[0]
+            if low.endswith(".m3u8") or "m3u8" in low:
+                return 3 if ("master" in low or "index" in low or "playlist" in low) else 2
+            if low.endswith(".mpd"):
+                return 2
+            return 1
+        return max(enumerate(streams), key=lambda e: (rank(e[1]), e[0]))[1]
+
     def _send_current_to_video_tab(self):
         tab = self._current()
         if tab is None or tab.on_home or not tab.url.startswith(("http://", "https://")):
+            return
+        streams = getattr(tab, "streams", None) or []
+        if streams:
+            # what the page's player itself loaded: works where no downloader can read the page
+            from app.core import downloader
+            uri, referer = self._best_stream(streams)
+            downloader.remember_referer(uri, referer or tab.url)
+            title = (tab.title or "Video").strip()[:150]
+            self.media_found.emit(title, [{"url": uri, "title": title, "duration": 0, "uploader": "",
+                                           "thumbnail_url": None}])
             return
         host = urllib.parse.urlparse(tab.url).hostname or ""
         if (host == "reddit.com" or host.endswith(".reddit.com")) and tab.view is not None and                 hasattr(tab.view, "evaluate"):

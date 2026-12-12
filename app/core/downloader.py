@@ -190,6 +190,15 @@ def _js_runtimes():
     return dict(_JS)
 
 
+_REFERERS = {}
+
+
+def remember_referer(url, referer):
+    """The page a stream was loaded from: many hosts serve a stream only to the page that embeds it."""
+    if url and referer:
+        _REFERERS[url] = referer
+
+
 def base_ydl_opts(cookies_from_browser=None, url=None):
     """Common options, incl. a browser-like User-Agent which avoids some 403s.
 
@@ -206,7 +215,8 @@ def base_ydl_opts(cookies_from_browser=None, url=None):
         "no_warnings": True,
         "noplaylist": True,
         "socket_timeout": 20,
-        "http_headers": {"User-Agent": USER_AGENT},
+        "http_headers": dict({"User-Agent": USER_AGENT},
+                             **({"Referer": _REFERERS[url]} if url in _REFERERS else {})),
         # yt-dlp's own multi-connection equivalent for the Video tab: most
         # high-res/YouTube sources are DASH/HLS (separate video+audio
         # streams split into many small fragments), and yt-dlp can fetch N
