@@ -100,7 +100,49 @@ info, path, _fb = downloader.download_video(uri, out, None, lambda s: None)
 check(path and os.path.getsize(path) > 10000, "the stream didn't download")
 print("Download hands it over, and it downloads with the page as its referer")
 
-shutil.rmtree(work, ignore_errors=True)
+pass  # (cleaned at the end)
 win.close()
 settle(200)
 print("\nSTREAM CATCH OK")
+
+# a player that builds its playlist in memory: a data: address, base64 without its padding (as the real one was)
+import base64  # noqa: E402
+hls = os.path.join(work, "hls")
+os.makedirs(hls)
+vr._run(["-y", "-v", "error", "-i", clip, "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_list_size", "0",
+         "-hls_segment_filename", os.path.join(hls, "seg%d.ts"), os.path.join(hls, "index.m3u8")])
+SEGS = {n: open(os.path.join(hls, n), "rb").read() for n in os.listdir(hls) if n.endswith(".ts")}
+
+
+class SegHost(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.strip("/")
+        if name not in SEGS or not (self.headers.get("Referer") or "").startswith("https://player.example/"):
+            self.send_response(403)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(SEGS[name])))
+        self.end_headers()
+        self.wfile.write(SEGS[name])
+
+    def log_message(self, *a):
+        pass
+
+
+SEG = serve(SegHost)
+text = open(os.path.join(hls, "index.m3u8"), encoding="utf-8").read()
+text = "\n".join(SEG + "/" + l if l.endswith(".ts") else l for l in text.splitlines()) + "\n"
+b64 = base64.b64encode(text.encode()).decode().rstrip("=")
+if len(b64) % 4 != 1:
+    b64 += "A"      # one stray character too many, as the caught one had
+data_uri = "data:application/vnd.apple.mpegurl;base64," + b64
+downloader.remember_referer(data_uri, "https://player.example/embed")
+out2 = os.path.join(work, "out2")
+os.makedirs(out2)
+info, path, _fb = downloader.download_video(data_uri, out2, None, lambda s: None)
+_f, _k, secs = vr._probe(path)
+check(path and secs and abs(secs - 6) < 1, "the in-memory playlist's video didn't download whole: %s" % secs)
+print("a playlist built in memory (unpadded base64) downloads, its pieces with the player as referer")
+shutil.rmtree(work, ignore_errors=True)
+print("\nSTREAM CATCH 2 OK")

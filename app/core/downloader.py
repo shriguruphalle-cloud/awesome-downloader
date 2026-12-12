@@ -375,8 +375,70 @@ def embedded_source(url):
     return found[0] if found else None
 
 
+_playlists = {}
+_playlist_port = []
+
+
+def _serve_playlist(text):
+    """The playlist at a local address of its own (127.0.0.1): yt-dlp reads the pieces a playlist lists only when
+    the playlist itself came over http."""
+    import hashlib
+    import http.server
+    import socketserver
+    import threading
+    if not _playlist_port:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = _playlists.get(self.path.strip("/").split("?")[0])
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, name="awd-playlists", daemon=True).start()
+        _playlist_port.append(srv.server_address[1])
+    name = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16] + ".m3u8"
+    _playlists[name] = text.encode("utf-8")
+    return "http://127.0.0.1:%d/%s" % (_playlist_port[0], name)
+
+
+def _inline_playlist(url):
+    """A playlist a page's player built in memory (a data: address, as some players make theirs) saved as a file
+    yt-dlp can read -- decoded leniently: such addresses often come without their base64 padding. The page it
+    came from stays its referer. Anything else is returned as it is."""
+    if not url.startswith("data:") or "mpegurl" not in url[:80].lower():
+        return url
+    import base64
+    import hashlib
+    import tempfile
+    head, _, data = url.partition(",")
+    if ";base64" in head:
+        data = data.strip().replace("-", "+").replace("_", "/")
+        data = data[: len(data) - len(data) % 4] if len(data) % 4 == 1 else data + "=" * (-len(data) % 4)
+        text = base64.b64decode(data).decode("utf-8", "replace")
+    else:
+        from urllib.parse import unquote
+        text = unquote(data)
+    if "#EXT-X-ENDLIST" not in text and "#EXT-X-STREAM-INF" not in text:
+        logger.warning("The page's playlist looks cut short (%d bytes, no end mark)", len(text))
+    local = _serve_playlist(text)
+    if url in _REFERERS:
+        _REFERERS[local] = _REFERERS[url]
+    return local
+
+
 def _via_embed(url, attempt):
     """`attempt(url)`, and when the page itself can't be read, once more with the video it embeds."""
+    url = _inline_playlist(url)
     try:
         return attempt(url)
     except yt_dlp.utils.DownloadError as e:
