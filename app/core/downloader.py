@@ -1176,11 +1176,11 @@ def extras_ydl_opts(time_range=None):
     parallel connections for a single big file (streams split in pieces already download in parallel)."""
     from .. import config
     opts = {
-        "writethumbnail": True,
+        # (no cover embedded: that step renames its copy over the fresh video, which Windows refuses while it's
+        # still being scanned -- "Windows refused to write the file" on a finished download)
         "writesubtitles": True,
         "subtitleslangs": ["en.*", "-live_chat"],
-        "postprocessors": [{"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False},
-                           {"key": "EmbedThumbnail", "already_have_thumbnail": False}],
+        "postprocessors": [{"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False}],
     }
     # aria2 is off: its progress didn't reach the download's bar (it sat at 0% to the end) and hotlink-guarded
     # hosts refuse its eight connections. Kept for when it's wired up with progress (ARIA2 = True).
@@ -1228,10 +1228,11 @@ def _download_video(url, save_dir, height, progress_hook, time_range=None, cooki
         try:
             try:
                 info, used_fallback = run_with_client_fallback(opts, url)
-            except yt_dlp.utils.DownloadError as e:
+            except (yt_dlp.utils.DownloadError, yt_dlp.utils.PostProcessingError, PermissionError) as e:
                 # a subtitle, the cover or aria2 failing never costs the video: once more, plain
                 msg = str(e).lower()
-                if not any(w in msg for w in ("subtitle", "thumbnail", "aria2", "external", "embed")):
+                if not isinstance(e, PermissionError) and \
+                        not any(w in msg for w in ("subtitle", "thumbnail", "aria2", "external", "embed")):
                     raise
                 logger.info("Extras failed for %s (%s); downloading it plain", url, str(e)[:160])
                 opts = {k: v for k, v in opts.items() if k not in _EXTRAS}
