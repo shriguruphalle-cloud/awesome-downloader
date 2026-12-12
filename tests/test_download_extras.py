@@ -36,10 +36,13 @@ server.daemon_threads = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = "http://127.0.0.1:%d/clip.mp4" % server.server_address[1]
 
+downloader.ARIA2 = True
 check(config.ARIA2_PATH and os.path.exists(config.ARIA2_PATH), "aria2 isn't there: %s" % config.ARIA2_PATH)
 opts = downloader.extras_ydl_opts()
 check(opts.get("external_downloader", {}).get("http") == config.ARIA2_PATH, "aria2 isn't used for single files")
 check(downloader.extras_ydl_opts(time_range=(1, 3)).get("external_downloader") is None, "aria2 used for a clip range")
+downloader.ARIA2 = False
+check(downloader.extras_ydl_opts().get("external_downloader") is None, "aria2 still on")
 updates = []
 out = os.path.join(work, "out")
 os.makedirs(out)
@@ -47,7 +50,7 @@ info, path, _fb = downloader.download_video(url, out, None, lambda s: updates.ap
 check(path and os.path.isfile(path), "nothing was downloaded")
 err = vr._run(["-v", "error", "-i", path, "-f", "null", "-"]).stderr.strip()
 check(not err, "the download is damaged: %s" % err[:200])
-check("finished" in updates, "no progress was reported: %s" % set(updates))
+check("finished" in updates and updates.count("downloading") >= 2, "no progress along the way: %s" % updates[:5])
 print("a single file through aria2: whole, with progress")
 
 # aria2 failing: the download still finishes

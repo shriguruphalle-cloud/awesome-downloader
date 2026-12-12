@@ -1168,6 +1168,9 @@ def download_audio(url, save_dir, bitrate, progress_hook, time_range=None, cooki
     return info, _final_path(info, save_dir, ".mp3"), used_fallback
 
 
+ARIA2 = False
+
+
 def extras_ydl_opts(time_range=None):
     """What makes a download complete and quick: the cover and English subtitles inside the file, and aria2's
     parallel connections for a single big file (streams split in pieces already download in parallel)."""
@@ -1179,7 +1182,9 @@ def extras_ydl_opts(time_range=None):
         "postprocessors": [{"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False},
                            {"key": "EmbedThumbnail", "already_have_thumbnail": False}],
     }
-    if config.ARIA2_PATH and not time_range:
+    # aria2 is off: its progress didn't reach the download's bar (it sat at 0% to the end) and hotlink-guarded
+    # hosts refuse its eight connections. Kept for when it's wired up with progress (ARIA2 = True).
+    if ARIA2 and config.ARIA2_PATH and not time_range:
         opts["external_downloader"] = {"http": config.ARIA2_PATH}
         opts["external_downloader_args"] = {"aria2c": ["-x", "8", "-s", "8", "-k", "1M", "--file-allocation=none",
                                                         "--console-log-level=warn"]}
