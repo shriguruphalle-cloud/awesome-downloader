@@ -1029,7 +1029,7 @@ def run_with_client_fallback(opts, url):
             if "ffmpeg exited with code" in msg.lower() and not opts.get("download_ranges") and attempt == 0:
                 # an FFmpeg failure fetching a stream: once more, from the direct web formats only
                 logger.info("FFmpeg failed fetching %s (%s); retrying with direct formats", url, msg[:120])
-                fmt = opts.get("format") or "bestvideo+bestaudio/best"
+                fmt = opts.get("format") if isinstance(opts.get("format"), str) else "bestvideo+bestaudio/best"
                 opts = {**opts, "format": "/".join("%s[protocol^=http]" % part if "+" not in part else
                                                    "+".join(x + "[protocol^=http]" for x in part.split("+"))
                                                    for part in fmt.split("/")) + "/" + fmt}
@@ -1200,6 +1200,52 @@ def download_video(url, save_dir, height, progress_hook, time_range=None, cookie
                                                      cookies_from_browser, name))
 
 
+def _unnamed_best(formats):
+    """The better of formats that give no resolution at all (a site that labels its files only "HQ" and "LQ"):
+    by their names, then by how big each file is (asked of the server, nothing downloaded). Without this, yt-dlp,
+    seeing them as equal, took the last one listed -- the low one."""
+    import re
+
+    def by_name(f):
+        n = " ".join(str(f.get(k) or "") for k in ("format_id", "format_note", "format")).lower()
+        score = 0
+        for w, v in (("4k", 6), ("2160", 6), ("1440", 5), ("1080", 4), ("fhd", 4), ("720", 3), ("hq", 3), ("hd", 3),
+                     ("high", 3), ("best", 3), ("480", 1), ("sd", -2), ("lq", -3), ("low", -3), ("360", -2),
+                     ("240", -3), ("mobile", -3)):
+            if re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % w, n):
+                score += v
+        return score
+
+    def size(f):
+        if f.get("filesize") or f.get("filesize_approx"):
+            return f.get("filesize") or f.get("filesize_approx")
+        try:
+            from curl_cffi import requests as creq
+            r = creq.head(f["url"], headers=f.get("http_headers") or {}, allow_redirects=True,
+                          impersonate="chrome", timeout=10)
+            return int(r.headers.get("content-length") or 0)
+        except Exception:   # noqa: BLE001
+            return 0
+    return max(formats, key=lambda f: (by_name(f), size(f)))
+
+
+def _format_selector(spec):
+    """yt-dlp's own choice from `spec` -- except when no video format says its resolution: then the best of those
+    by name and size (see _unnamed_best)."""
+    chosen = {}
+
+    def select(ctx):
+        formats = [f for f in ctx["formats"] if _is_video_format(f)]
+        if formats and not any(f.get("height") or f.get("width") for f in formats):
+            yield _unnamed_best(formats)
+            return
+        if "sel" not in chosen:
+            with yt_dlp.YoutubeDL({"quiet": True}) as y:
+                chosen["sel"] = y.build_format_selector(spec)
+        yield from chosen["sel"](ctx)
+    return select
+
+
 def _download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
     """Returns (info, merged_mkv_path_or_None, used_fallback_client_or_None)."""
     outtmpl = _outtmpl(save_dir, url, name)
@@ -1217,7 +1263,7 @@ def _download_video(url, save_dir, height, progress_hook, time_range=None, cooki
         # stopped sending otherwise leaves no trace at all
         "logger": _YdlLog(url),
         "no_warnings": False,
-        "format": fmt,
+        "format": _format_selector(fmt),
         "format_sort": VIDEO_FORMAT_SORT,
         "outtmpl": outtmpl,
         "progress_hooks": [progress_hook],
