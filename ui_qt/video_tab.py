@@ -985,7 +985,7 @@ class VideoTab(QWidget):
             uploader = info.get("uploader") or info.get("channel") or ""
             duration = info.get("duration") or 0
             has_video = any(
-                f.get("vcodec") not in (None, "none") for f in (info.get("formats") or [])
+                downloader._is_video_format(f) for f in (info.get("formats") or [])     # (codec unstated: its kind says)
             )
             # something with a running time or sound is a video (or a song), never a picture
             is_image = not (has_video or duration or any(
@@ -1434,7 +1434,7 @@ class VideoTab(QWidget):
                 self._playlist_sig.emit(strip, info.get("title") or "", entries)
                 return
             has_video = any(
-                f.get("vcodec") not in (None, "none") for f in (info.get("formats") or [])
+                downloader._is_video_format(f) for f in (info.get("formats") or [])     # (codec unstated: its kind says)
             )
             # something with a running time or sound is a video (or a song), never a picture --
             # even when a site held its formats back (that's a failed fetch, said as one)

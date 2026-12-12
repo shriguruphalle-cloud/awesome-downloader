@@ -331,7 +331,61 @@ def _video_site_without_video(info):
     return any(k in key for k in _VIDEO_EXTRACTORS) or bool(info.get("duration"))
 
 
+def embedded_source(url):
+    """The video a page shows from somewhere else, for when no extractor can read the page itself: its embed link,
+    its og:video, its structured VideoObject, or a player in an iframe. A Yandex video preview, for one, only shows
+    another site's player -- and yt-dlp's Yandex reader broke when Yandex changed its page. None when there's none."""
+    import html as _html
+    import re
+    from urllib.parse import unquote, urljoin
+    try:
+        from curl_cffi import requests as creq
+        page = creq.get(url, impersonate="chrome", timeout=20).text
+    except Exception:   # noqa: BLE001
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                page = r.read(4_000_000).decode("utf-8", "replace")
+        except Exception:   # noqa: BLE001
+            return None
+    found = []
+    for pat in (r'"embedUrl"\s*:\s*"([^"]+)"', r'property="og:video(?::secure_url|:url)?"\s+content="([^"]+)"',
+                r'content="([^"]+)"\s+property="og:video(?::secure_url|:url)?"', r'"contentUrl"\s*:\s*"([^"]+)"',
+                r'<iframe[^>]+src="([^"]+)"'):
+        for m in re.findall(pat, page):
+            m = _html.unescape(m.replace("\\/", "/"))
+            # a player page that carries the real iframe inside its own address (Yandex's does)
+            inner = re.search(r'src(?:%3D|=)(?:%22|")(https?[^"%]+(?:%[0-9A-Fa-f]{2}[^"%]*)*?)(?:%22|")', m)
+            if inner:
+                m = unquote(inner.group(1))
+            m = urljoin(url, "https:" + m if m.startswith("//") else m)
+            if m.startswith("http") and m.split("#")[0] != url.split("#")[0] and m not in found and \
+                    not re.search(r"(yastatic|googletagmanager|doubleclick|facebook\.com/plugins|recaptcha)", m):
+                found.append(m)
+    return found[0] if found else None
+
+
+def _via_embed(url, attempt):
+    """`attempt(url)`, and when the page itself can't be read, once more with the video it embeds."""
+    try:
+        return attempt(url)
+    except yt_dlp.utils.DownloadError as e:
+        msg = str(e).lower()
+        if not any(w in msg for w in ("unsupported url", "unable to extract", "no video formats",
+                                      "didn't give a video", "is not a valid url")):
+            raise
+        alt = embedded_source(url)
+        if not alt:
+            raise
+        logger.info("%s can't be read itself; trying the video it embeds: %s", url, alt)
+        return attempt(alt)
+
+
 def fetch_info_with_sizes(url, cookies_from_browser=None):
+    return _via_embed(url, lambda u: _fetch_info_with_sizes(u, cookies_from_browser))
+
+
+def _fetch_info_with_sizes(url, cookies_from_browser=None):
     """Blocking. Returns (info_dict, height_sizes) where height_sizes[h] is the
     *combined* video+audio byte total yt-dlp's own selector would pick for
     'bestvideo[height<=h]+bestaudio/best[height<=h]' -- i.e. what a real
@@ -1137,6 +1191,11 @@ _EXTRAS = ("writethumbnail", "writesubtitles", "subtitleslangs", "postprocessors
 
 
 def download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
+    return _via_embed(url, lambda u: _download_video(u, save_dir, height, progress_hook, time_range,
+                                                     cookies_from_browser, name))
+
+
+def _download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
     """Returns (info, merged_mkv_path_or_None, used_fallback_client_or_None)."""
     outtmpl = _outtmpl(save_dir, url, name)
     # The trailing "/bestvideo+bestaudio/best" is a last resort for a height
