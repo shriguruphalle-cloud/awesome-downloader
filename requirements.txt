@@ -1,4 +1,4 @@
-yt-dlp>=2026.8.19
+yt-dlp>=2026.12.12
 # YouTube's JavaScript challenge solver for yt-dlp (its own companion package; it runs
 # under an installed Node.js or Deno). Without it YouTube withholds formats.
 yt-dlp-ejs>=0.8.0

@@ -16,6 +16,33 @@ from .utils import download_history, settings as settings_store, single_instance
 logger = get_logger("app_qt")
 
 
+def _keep_yt_dlp_current():
+    """yt-dlp, the part that reads video sites, kept current on its own: sites change how they hand out their
+    videos all the time and yt-dlp catches up within days, so a copy a few months old fails on more and more
+    sites ("No video formats found", "invalid cipher"). Checked at most once a day, in the background; a newer
+    one is fetched and used from the next start. Only in the installed app: a source checkout keeps its lock."""
+    import threading
+    import time as _time
+    from app import config as _config
+    if not _config.IS_FROZEN:
+        return
+    from app.utils import ui_state
+    if _time.time() - float(ui_state.get("yt_dlp_checked_at") or 0) < 86400:
+        return
+
+    def work():
+        from app.core import update_checker
+        try:
+            latest = update_checker.latest_yt_dlp_version()
+            if update_checker.is_outdated(update_checker.installed_yt_dlp_version(), latest):
+                update_checker.upgrade_yt_dlp()
+                logger.info("yt-dlp updated to %s; in use from the next start", latest)
+            ui_state.put("yt_dlp_checked_at", _time.time())
+        except Exception:   # noqa: BLE001 -- tried again next start
+            logger.info("Couldn't update yt-dlp just now", exc_info=True)
+    threading.Thread(target=work, name="awd-yt-dlp-update", daemon=True).start()
+
+
 def main():
     from app.core import crash_report
     crash_report.watch()
@@ -206,6 +233,7 @@ def main():
     win.tabs.currentChanged.connect(lambda i: ui_state.put("last_tab", win.tabs.tabText(i)))
     from app.utils import secure_dns
     secure_dns.apply()      # the Browser's Secure DNS choice, for the app's own downloads too
+    _keep_yt_dlp_current()
     win.show()
 
     # Flushes the torrent queue's current state to torrents.json before the
