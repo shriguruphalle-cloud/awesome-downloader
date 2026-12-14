@@ -52,11 +52,15 @@ def pip_windows():
             n = user32.GetWindowTextLengthW(h)
             buf = ctypes.create_unicode_buffer(n + 1)
             user32.GetWindowTextW(h, buf, n + 1)
-            if buf.value == "Picture in picture":
+            if buf.value == "Picture in picture" and h not in BEFORE:     # (another app's own isn't ours)
                 found.append(h)
         return True
     user32.EnumWindows(each, 0)
     return found
+
+
+BEFORE = set()
+BEFORE.update(pip_windows())
 
 
 win, tabs = build_window(tabs=("video", "browser", "download"), size=(1280, 820))
