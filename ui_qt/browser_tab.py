@@ -317,6 +317,10 @@ _INTERRUPT_REASONS = {
 }
 
 
+_WORTH_ANOTHER_WAY = ("FileFailed", "NetworkFailed", "ServerFailed", "ServerForbidden", "ServerUnauthorized",
+                      "ServerBadContent")
+
+
 class _NativeDownload(QObject):
     """A file a page downloaded. The engine does the downloading (so the
     page's cookies and session come along); this mirrors it onto a card in
@@ -445,6 +449,9 @@ class _NativeDownload(QObject):
                 logger.warning("Browser download failed: %s after %d of %d bytes; to %s; from %s",
                                reason, received, total, self.path, uri[:200])
                 if not self._auto_retried and self._retry_once(uri):
+                    return
+                if not received and reason in _WORTH_ANOTHER_WAY and self.browser._save_another_way(self, uri, total):
+                    self._end()
                     return
                 pretty = _INTERRUPT_REASONS.get(reason) or re.sub(r"(?<!^)([A-Z])", r" \1", reason).lower()
                 dt.mark_failed(self.job_id, f"Failed: {pretty}")
@@ -1340,8 +1347,57 @@ class BrowserTab(QWidget):
 
     def _on_process_failed(self, tab, kind):
         logger.warning("WebView2 process failure (%s) in tab %s", kind, tab.url)
-        if "BrowserProcessExited" in kind:
-            show_toast(self.pages, "The browser engine stopped. Reopen the app to restart it.", kind="error")
+        if "BrowserProcessExited" in kind or "0x8007139F" in kind:
+            self._engine_lost()
+        elif "RenderProcessExited" in kind and tab.view is not None:
+            # that page's own process crashed: loaded again, but not round and round if it crashes it each time
+            now = time.monotonic()
+            if now - getattr(tab, "crashed_at", -60.0) > 60:
+                tab.crashed_at = now
+                tab.view.reload()
+            else:
+                show_toast(self.pages, "This page keeps crashing.", kind="error")
+
+    def _engine_lost(self):
+        """The engine's process is gone, and every page with it. Every tab reports it; one restart answers all."""
+        if getattr(self, "_recovering", False):
+            return
+        now = time.monotonic()
+        self._restarts = [t for t in getattr(self, "_restarts", []) if now - t < 300]
+        if len(self._restarts) >= 3:
+            show_toast(self.pages, "The browser engine keeps stopping. Reopen the app to restart it.", kind="error")
+            return
+        self._restarts.append(now)
+        self._recovering = True
+        QTimer.singleShot(400, self._recover_engine)
+
+    def _recover_engine(self):
+        """The engine again, and the tabs with it: the one on screen reloads at once, the rest when opened."""
+        try:
+            for tab in self._tabs:
+                view, tab.view = tab.view, None
+                if view is None:
+                    continue
+                if tab.url and tab.url.startswith(("http://", "https://", "file:", "chrome-extension:")):
+                    if not tab.on_home or tab.page_ahead:
+                        tab.pending_url = tab.url
+                tab.loading = tab.audible = False
+                tab.pill.set_loading(False)
+                view.close_page()
+                self.pages.removeWidget(view)
+                view.deleteLater()
+            self.home.reset()
+            self.services.restart()
+            tab = self._current()
+            if tab is not None:
+                if tab.pending_url and not tab.on_home:
+                    self._load_in(tab, tab.pending_url)
+                else:
+                    self._show_surface(tab)
+                self._sync_toolbar()
+            show_toast(self.pages, "The browser engine stopped and has been restarted.")
+        finally:
+            self._recovering = False
 
     def _on_message(self, tab, msg):
         if not isinstance(msg, dict):
@@ -1522,6 +1578,12 @@ class BrowserTab(QWidget):
         if self.extensions.take_download(tab, args):
             return
         try:
+            if _host(str(args.DownloadOperation.Uri)).endswith(".invalid"):
+                args.Cancel = args.Handled = True      # an extension looking for its own update: nothing to save
+                return
+        except Exception:   # noqa: BLE001
+            pass
+        try:
             suggested = os.path.basename(str(args.ResultFilePath or "")) or "download"
             os.makedirs(self.download_dir, exist_ok=True)
             path = _unique_path(os.path.normpath(os.path.abspath(os.path.join(self.download_dir, suggested))))
@@ -1550,6 +1612,26 @@ class BrowserTab(QWidget):
                        **({"kind": kind, "ms": 10000} if kind else {}))
         except Exception:   # noqa: BLE001 -- the engine's own download UI takes over
             logger.exception("Couldn't take over a download")
+
+    def _save_another_way(self, dl, uri, total):
+        """A video the engine couldn't save, handed to the app's own downloader (as the page: its address as
+        referer). False when it isn't one, or the drive simply hasn't room for it."""
+        if not uri.startswith(("http://", "https://")) or not dl.path.lower().endswith(video_repair.VIDEO_EXTS):
+            return False
+        try:
+            if total and total > shutil.disk_usage(self.download_dir).free:
+                return False
+        except OSError:
+            return False
+        from app.core import downloader
+        page = dl.view.url() if dl.view is not None else ""
+        downloader.remember_referer(uri, page if page.startswith(("http://", "https://")) else None)
+        self.download_tab.remove_job(dl.job_id)
+        title = os.path.splitext(dl.name)[0]
+        self.media_found.emit(title, [{"url": uri, "title": title, "duration": 0, "uploader": "",
+                                       "thumbnail_url": None}])
+        show_toast(self.pages, "The browser couldn't save it, so it's in the Video tab's queue.", ms=8000)
+        return True
 
     def _download_finished(self, dl):
         if dl in self._downloads:

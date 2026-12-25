@@ -158,6 +158,24 @@ class BrowserServices(QObject):
     def running(self):
         return self.engine is not None and self.engine.env is not None
 
+    def restart(self):
+        """After the engine's own process has gone, everything built on it is dead: all of it is made again."""
+        service, host, engine = self._service, self._service_host, self.engine
+        self._service = self._service_host = self.engine = None
+        self.error = self.adguard_id = self.adguard_error = None
+        self.adguard_ok = False
+        self._cookie_waiters = []
+        if service is not None:
+            service.close_page()
+            service.deleteLater()
+        if host is not None:
+            host.deleteLater()
+        if engine is not None:
+            engine.ready.disconnect(self._on_ready)
+            engine.failed.disconnect(self._on_failed)
+            engine.deleteLater()
+        self.start()
+
     def _on_failed(self, msg):
         self.error = msg
         self._cookie_waiters = []

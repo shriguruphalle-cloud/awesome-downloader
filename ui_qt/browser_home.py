@@ -296,6 +296,15 @@ class HomeView(QObject):
         self.view = view
         return view
 
+    def reset(self):
+        """Forgets the page, so the next look at the home screen builds it again."""
+        view, self.view = self.view, None
+        self._loaded = False
+        if view is not None:
+            view.close_page()
+            self.browser.pages.removeWidget(view)
+            view.deleteLater()
+
     def _on_created(self):
         view = self.view
         view.configure(IsZoomControlEnabled=False, IsStatusBarEnabled=False, AreDevToolsEnabled=False,
