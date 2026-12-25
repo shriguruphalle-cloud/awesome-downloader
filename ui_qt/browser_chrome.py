@@ -1918,101 +1918,182 @@ class _ShieldMark(QWidget):
 
 
 class AdGuardPanel(GlassPopup):
-    """What AdGuard did on this page, and the two switches people actually
-    reach for: allow this site, or pause everywhere."""
+    """Everything that protects browsing, one row each with a plain line under it: the ad blocker (with what it
+    stopped here), Secure DNS, a VPN and dangerous sites."""
 
     site_toggled = Signal(bool)          # True = protect this site
     pause_toggled = Signal(bool)         # True = paused everywhere
     open_settings = Signal()
     open_log = Signal()
+    dns_chosen = Signal(str)
+    safe_toggled = Signal(bool)
+    vpn_toggled = Signal(object, bool)
+    vpn_opened = Signal(object)
+    vpn_wanted = Signal()
+    retry = Signal()
 
-    def __init__(self, parent, t, dark, host, status, available=True, message=""):
-        super().__init__(parent, 300, t, dark)
+    def __init__(self, parent, t, dark, host, status, available=True, message="", dns="off", providers=None,
+                 safe=True, can_retry=False):
+        super().__init__(parent, 320, t, dark)
+        self.providers = providers or {}
         head = QHBoxLayout()
         head.setSpacing(10)
         self.mark = _ShieldMark(t)
         head.addWidget(self.mark)
         col = QVBoxLayout()
         col.setSpacing(0)
-        col.addWidget(self.label("AdGuard", px=14, weight=QFont.Weight.Bold))
-        self.state_label = self.label("", role="muted", px=11)
+        col.addWidget(self.label("Protection", px=15, weight=QFont.Weight.Bold))
+        self.state_label = self.label(host or "This page", role="muted", px=11)
         col.addWidget(self.state_label)
         head.addLayout(col, 1)
         self.body.addLayout(head)
+        self.body.addWidget(self.divider())
 
+        # ---- ads ----
+        self.site_switch = self._switch()
+        self.ads_note = self._row("Block ads", "", self.site_switch)
+        self.pause_switch = None
         if not available:
             self.mark.state = "off"
-            self.state_label.setText("Not running")
-            msg = self.label(message or "AdGuard isn't available in this build.", role="muted", px=12, wrap=True)
-            self.body.addWidget(msg)
-            return
-
-        count_row = QHBoxLayout()
-        count_row.setSpacing(8)
-        self.count_label = self.label("0", px=30, weight=QFont.Weight.Bold)
-        count_row.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignBottom)
-        self.count_caption = self.label("ads and trackers blocked\non this page", role="muted", px=11)
-        count_row.addWidget(self.count_caption, 1, Qt.AlignmentFlag.AlignBottom)
-        self.body.addLayout(count_row)
-        self.total_label = self.label("", role="faint", px=11)
-        self.body.addWidget(self.total_label)
+            self.site_switch.setEnabled(False)
+            self.ads_note.setText(message or "The ad blocker isn't available in this build.")
+            if can_retry:
+                again = _quiet_button("Try again", t)
+                again.clicked.connect(lambda: (self.close(), self.retry.emit()))
+                self.body.addWidget(again)
+        else:
+            self.site_switch.toggled.connect(self.site_toggled)
+            pause_row = QHBoxLayout()
+            pause_row.addWidget(self.label("Pause the ad blocker on every site", role="muted", px=11), 1)
+            self.pause_switch = self._switch()
+            self.pause_switch.toggled.connect(self.pause_toggled)
+            pause_row.addWidget(self.pause_switch)
+            self.body.addLayout(pause_row)
         self.body.addWidget(self.divider())
 
-        site_row = QHBoxLayout()
-        site_col = QVBoxLayout()
-        site_col.setSpacing(1)
-        site_col.addWidget(self.label("Block ads on this site", px=12, weight=QFont.Weight.DemiBold))
-        self.host_label = self.label(host or "--", role="muted", px=11)
-        site_col.addWidget(self.host_label)
-        site_row.addLayout(site_col, 1)
-        self.site_switch = Toggle()
-        self.site_switch.apply_theme(t)
-        self.site_switch.toggled.connect(self.site_toggled)
-        site_row.addWidget(self.site_switch, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.body.addLayout(site_row)
-
-        pause_row = QHBoxLayout()
-        pause_row.addWidget(self.label("Pause AdGuard everywhere", px=12, weight=QFont.Weight.DemiBold), 1)
-        self.pause_switch = Toggle()
-        self.pause_switch.apply_theme(t)
-        self.pause_switch.toggled.connect(self.pause_toggled)
-        pause_row.addWidget(self.pause_switch)
-        self.body.addLayout(pause_row)
+        # ---- names looked up privately ----
+        self.dns_switch = self._switch()
+        self.dns_switch.setChecked(dns != "off")
+        self._dns_last = dns if dns != "off" else "cloudflare"
+        self.dns_note = self._row("Secure DNS", "Opens sites your network's lookup blocks or redirects",
+                                  self.dns_switch)
+        self.provider_btn = _quiet_button("", t)
+        self.provider_btn.clicked.connect(self._choose_provider)
+        self._name_provider(self._dns_last)
+        self.body.addWidget(self.provider_btn)
+        self.provider_btn.setVisible(dns != "off")
+        self.dns_switch.toggled.connect(lambda on: (self.close(), self.dns_chosen.emit(
+            self._dns_last if on else "off")))
         self.body.addWidget(self.divider())
 
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        log_btn = _quiet_button("Filtering log", t)
-        log_btn.clicked.connect(lambda: (self.close(), self.open_log.emit()))
-        set_btn = _quiet_button("Filters and settings", t)
-        set_btn.clicked.connect(lambda: (self.close(), self.open_settings.emit()))
-        buttons.addWidget(log_btn)
-        buttons.addWidget(set_btn, 1)
-        self.body.addLayout(buttons)
-        self.body.addWidget(self.label("AdGuard AdBlocker, built in (GPL-3.0)", role="faint", px=10))
-        self.set_status(status)
+        # ---- VPN (an extension) ----
+        self.vpn_box = QVBoxLayout()
+        self.vpn_box.setSpacing(6)
+        self.body.addLayout(self.vpn_box)
+        self.vpn_note = self.label("Checking...", role="muted", px=11, wrap=True)
+        self.vpn_box.addWidget(self.label("VPN", px=12, weight=QFont.Weight.DemiBold))
+        self.vpn_box.addWidget(self.vpn_note)
+        self.body.addWidget(self.divider())
+
+        # ---- dangerous sites ----
+        self.safe_switch = self._switch()
+        self.safe_switch.setChecked(safe)
+        self.safe_switch.toggled.connect(self.safe_toggled)
+        self._row("Block dangerous sites", "Phishing, scams and malware", self.safe_switch)
+
+        if available:
+            self.body.addWidget(self.divider())
+            buttons = QHBoxLayout()
+            buttons.setSpacing(8)
+            log_btn = _quiet_button("What was blocked", t)
+            log_btn.clicked.connect(lambda: (self.close(), self.open_log.emit()))
+            set_btn = _quiet_button("Ad filters", t)
+            set_btn.clicked.connect(lambda: (self.close(), self.open_settings.emit()))
+            buttons.addWidget(log_btn)
+            buttons.addWidget(set_btn, 1)
+            self.body.addLayout(buttons)
+            self.set_status(status)
+
+    def _switch(self):
+        switch = Toggle()
+        switch.apply_theme(self._t)
+        return switch
+
+    def _row(self, title, note, switch):
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        col.addWidget(self.label(title, px=12, weight=QFont.Weight.DemiBold))
+        under = self.label(note, role="muted", px=11, wrap=True)
+        col.addWidget(under)
+        row.addLayout(col, 1)
+        row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.body.addLayout(row)
+        return under
+
+    def _name_provider(self, key):
+        label = (self.providers.get(key) or ("Cloudflare",))[0]
+        self.provider_btn.setText("Using %s  \u25be" % label)
+
+    def _choose_provider(self):
+        menu = style_menu(QMenu(self), self._t)
+        chosen = []
+        for key, value in self.providers.items():
+            if key != "off":
+                menu.addAction(value[0]).triggered.connect(lambda _c=False, k=key: chosen.append(k))
+        menu.exec(self.provider_btn.mapToGlobal(QPoint(0, self.provider_btn.height())))
+        if chosen and chosen[0] != self._dns_last:
+            self.close()
+            self.dns_chosen.emit(chosen[0])
+
+    def set_vpns(self, items):
+        """The added VPN extensions: a switch and its window each, or how to get one."""
+        self.vpn_note.setText("" if items else "Hides where you are. Add one once, then switch it on here.")
+        self.vpn_note.setVisible(not items)
+        for e in items:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(self.label(e["name"][:26], role="muted", px=11), 1)
+            pick = _quiet_button("Open", self._t)
+            pick.setToolTip("Choose the country and connect")
+            pick.setEnabled(e["enabled"])
+            pick.clicked.connect(lambda _c=False, x=e: (self.close(), self.vpn_opened.emit(x)))
+            row.addWidget(pick)
+            switch = self._switch()
+            switch.setChecked(e["enabled"])
+            switch.toggled.connect(lambda on, x=e, b=pick: (b.setEnabled(on), self.vpn_toggled.emit(x, on)))
+            row.addWidget(switch)
+            self.vpn_box.addLayout(row)
+        if not items:
+            get = _quiet_button("Find a VPN extension", self._t)
+            get.clicked.connect(lambda: (self.close(), self.vpn_wanted.emit()))
+            self.vpn_box.addWidget(get)
+        else:
+            self.vpn_box.addWidget(self.label("Covers the Browser. Downloads still go directly.", role="faint",
+                                              px=10, wrap=True))
+        self.adjustSize()
 
     def set_status(self, status):
-        if not hasattr(self, "count_label"):
+        if self.pause_switch is None:
             return
         if not status:
-            self.state_label.setText("Protecting you")
-            self.count_label.setText("--")
-            self.total_label.setText("")
+            self.ads_note.setText("On")
             self.site_switch.setEnabled(False)
             return
         paused = bool(status.get("paused"))
         allowed = bool(status.get("allowlisted"))
         self.mark.state = "off" if paused or allowed else "on"
         self.mark.update()
-        self.state_label.setText("Paused everywhere" if paused else
-                                 "Off on this site" if allowed else "Protecting you")
-        self.count_label.setText(f"{int(status.get('blocked') or 0):,}")
-        total = int(status.get("total") or 0)
-        self.total_label.setText(f"{total:,} blocked since it was installed" if total else "")
-        self.site_switch.setChecked(not allowed)
+        blocked = int(status.get("blocked") or 0)
+        self.ads_note.setText("Paused on every site" if paused else "Off on this site" if allowed else
+                              "%s blocked on this page" % f"{blocked:,}")
+        for switch, on in ((self.site_switch, not allowed and not paused), (self.pause_switch, paused)):
+            switch.blockSignals(True)
+            switch.setChecked(on)
+            switch.blockSignals(False)
+            switch.update()
         self.site_switch.setEnabled(bool(status.get("can_toggle", True)) and not paused)
-        self.pause_switch.setChecked(paused)
 
 
 class BookmarkPopup(GlassPopup):
@@ -2148,6 +2229,7 @@ class BookmarksPanel(GlassPopup):
     edit_requested = Signal(str)
     bar_toggled = Signal(bool)
     add_current = Signal()
+    import_wanted = Signal()
 
     MAX_LIST_H = 384
 
@@ -2236,6 +2318,9 @@ class BookmarksPanel(GlassPopup):
         self.bar_switch.toggled.connect(self.bar_toggled)
         bar_row.addWidget(self.bar_switch)
         self.body.addLayout(bar_row)
+        bring = _quiet_button("Import from Chrome / Edge", t)
+        bring.clicked.connect(lambda: (self.close(), self.import_wanted.emit()))
+        self.body.addWidget(bring)
         if self.search is not None:
             QTimer.singleShot(0, self.search.setFocus)
 
@@ -2346,6 +2431,7 @@ def favicons():
 class _BookmarkChip(QAbstractButton):
     middle_clicked = Signal()
     context = Signal(QPoint)
+    dropped = Signal(str, int)         # (url, where its middle was let go)
 
     MAX_W = 170
 
@@ -2382,7 +2468,27 @@ class _BookmarkChip(QAbstractButton):
         self._hover.to(0)
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event):
+        self._press_x = event.position().x() if event.button() == Qt.MouseButton.LeftButton else None
+        self._dragged = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press_x is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            step = event.position().x() - self._press_x
+            if self._dragged or abs(step) > 8:
+                self._dragged = True
+                self.raise_()
+                self.move(round(self.x() + step), self.y())
+                return
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event):
+        if getattr(self, "_dragged", False) and event.button() == Qt.MouseButton.LeftButton:
+            self._dragged = False
+            self.setDown(False)
+            self.dropped.emit(self.url, self.x() + self.width() // 2)
+            return
         if event.button() == Qt.MouseButton.MiddleButton:
             self.middle_clicked.emit()
             return
@@ -2479,6 +2585,7 @@ class BookmarksBar(QWidget):
     open_url = Signal(str, bool)       # url, in a background tab
     remove_requested = Signal(str)
     edit_requested = Signal(str)
+    moved = Signal(str, int)           # (url, its new place in the list)
     all_clicked = Signal()
 
     # Lined up with the toolbar above it: the same side insets as its
@@ -2529,6 +2636,7 @@ class BookmarksBar(QWidget):
             chip.clicked.connect(lambda _c=False, u=url: self.open_url.emit(u, False))
             chip.middle_clicked.connect(lambda u=url: self.open_url.emit(u, True))
             chip.context.connect(lambda pos, u=url: self._chip_menu(u, pos))
+            chip.dropped.connect(self._chip_dropped)
             self._chips.append(chip)
         self.empty.setVisible(not self._chips)
         self._layout()
@@ -2536,6 +2644,12 @@ class BookmarksBar(QWidget):
     def _icon_arrived(self, host, pixmap):
         for chip in self._chips:
             chip.icon_arrived(host, pixmap)
+
+    def _chip_dropped(self, url, x):
+        others = [c for c in self._chips if c.url != url and c.isVisible()]
+        index = sum(1 for c in others if c.x() + c.width() // 2 < x)
+        self._layout()
+        self.moved.emit(url, index)
 
     def flash(self, url):
         """Draws the eye to a bookmark just added: its chip lights up, then

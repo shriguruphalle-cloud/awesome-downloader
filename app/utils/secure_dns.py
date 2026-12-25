@@ -165,7 +165,12 @@ def _serve_proxy(ready):
             from urllib.parse import urlsplit
             u = urlsplit(target)
             path = (u.path or "/") + ("?" + u.query if u.query else "")
-            sw.write(head.replace(target.encode("latin-1"), path.encode("latin-1"), 1))
+            # one request per connection: the browser would otherwise send its next one, for another site,
+            # down the same pipe to this one
+            head = head.replace(target.encode("latin-1"), path.encode("latin-1"), 1)
+            lines = [l for l in head[:-4].split(b"\r\n")
+                     if not l.lower().startswith((b"connection:", b"proxy-connection:"))]
+            sw.write(b"\r\n".join(lines + [b"Connection: close"]) + b"\r\n\r\n")
         await asyncio.gather(pipe(cr, sw), pipe(sr, cw))
 
     async def main():

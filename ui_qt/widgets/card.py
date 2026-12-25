@@ -12,9 +12,9 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import cinema
 
-RADIUS = 16.0
+RADIUS = 18.0
 # The strip under a top-level panel its contact shadow is drawn in.
-SHADOW = 3
+SHADOW = 5
 
 
 class _PaintedCard(QFrame):

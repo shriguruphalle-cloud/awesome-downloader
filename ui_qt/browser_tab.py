@@ -321,6 +321,9 @@ _WORTH_ANOTHER_WAY = ("FileFailed", "NetworkFailed", "ServerFailed", "ServerForb
                       "ServerBadContent")
 
 
+_VPN = re.compile(r"vpn|proxy|unblock", re.I)
+
+
 class _NativeDownload(QObject):
     """A file a page downloaded. The engine does the downloading (so the
     page's cookies and session come along); this mirrors it onto a card in
@@ -603,7 +606,7 @@ class BrowserTab(QWidget):
         bar.addWidget(self.bookmarks_btn)
         self.extensions_btn = ChromeButton("puzzle", "Extensions")
         bar.addWidget(self.extensions_btn)
-        self.shield_btn = ChromeButton("shield_check", "AdGuard ad blocker")
+        self.shield_btn = ChromeButton("shield_check", "Protection: ad blocker, Secure DNS, VPN")
         self.menu_btn = ChromeButton("menu", "Menu")
         bar.addWidget(self.shield_btn)
         bar.addWidget(self.menu_btn)
@@ -623,14 +626,11 @@ class BrowserTab(QWidget):
         self.bookmarks_bar.remove_requested.connect(self._remove_bookmark)
         self.bookmarks_bar.edit_requested.connect(self.edit_bookmark)
         self.bookmarks_bar.all_clicked.connect(lambda: self._show_bookmarks_panel(self.bookmarks_bar.all_btn))
-        # On by default: a bookmark you can't see anywhere reads as one that
-        # didn't save (reported as "the bookmark button doesn't work").
-        # (placed first: shown while it had no parent yet, it flashed up as a window of its own at start)
+        # On by default: a bookmark you can't see anywhere reads as one that didn't save. Placed before
+        # it is shown: shown with no parent yet, it flashed up as a window of its own at start.
+        self.bookmarks_bar.moved.connect(self._move_bookmark)
         chrome.addWidget(self.bookmarks_bar)
-        show_bar = bool(browser_data.get_pref("bookmarks_bar", True))
-        self.bookmarks_bar.setVisible(show_bar)
-        if show_bar:
-            self.bookmarks_bar.set_bookmarks(browser_data.load_bookmarks())
+        self._sync_bookmarks_bar()
         root.addWidget(self.chrome)
 
         self.pages = QStackedWidget()
@@ -670,6 +670,7 @@ class BrowserTab(QWidget):
             self.pages, "Fixed %s: its frames were out of time, so it played smeared. It plays smoothly now."
             % os.path.basename(p), kind="success", ms=8000))
         self.extensions_btn.clicked.connect(self.extensions.show_panel)
+        self._sync_extensions_button()
         self.menu_btn.clicked.connect(self._show_menu)
         self.now_playing.activated.connect(self._goto_media_tab)
         self.now_playing.toggle_clicked.connect(lambda: self._media_command("toggle"))
@@ -821,6 +822,8 @@ class BrowserTab(QWidget):
     def _ensure_view(self, tab):
         if tab.view is not None:
             return tab.view
+        if getattr(self, "_recovering", False):
+            return None             # between engines: it loads once the new one is up
         self.services.start()
         if self.services.error is not None or self.services.engine is None:
             self._on_engine_failed(self.services.error or "WebView2 didn't start")
@@ -886,6 +889,8 @@ class BrowserTab(QWidget):
     def _load_in(self, tab, url):
         view = self._ensure_view(tab)
         if view is None:
+            tab.pending_url = tab.url = url
+            tab.on_home = False
             return
         tab.on_home = False
         tab.page_ahead = False
@@ -1368,12 +1373,22 @@ class BrowserTab(QWidget):
             show_toast(self.pages, "The browser engine keeps stopping. Reopen the app to restart it.", kind="error")
             return
         self._restarts.append(now)
-        self._recovering = True
-        QTimer.singleShot(400, self._recover_engine)
+        self._restart_engine("The browser engine stopped and has been restarted.")
 
-    def _recover_engine(self):
+    def _restart_engine(self, said):
         """The engine again, and the tabs with it: the one on screen reloads at once, the rest when opened."""
+        if getattr(self, "_recovering", False):
+            return
+        self._recovering = True
+        QTimer.singleShot(200, lambda: self._take_down(said))
+
+    def _take_down(self, said):
         try:
+            for win in list(self.extensions.windows):
+                try:
+                    win.close()
+                except RuntimeError:
+                    pass
             for tab in self._tabs:
                 view, tab.view = tab.view, None
                 if view is None:
@@ -1387,7 +1402,17 @@ class BrowserTab(QWidget):
                 self.pages.removeWidget(view)
                 view.deleteLater()
             self.home.reset()
-            self.services.restart()
+            self.services.stop()
+        except Exception:
+            self._recovering = False
+            raise
+        # the old engine's process has to be gone before one with other settings can start
+        QTimer.singleShot(1500, lambda: self._bring_up(said))
+
+    def _bring_up(self, said):
+        try:
+            self._recovering = False
+            self.services.start()
             tab = self._current()
             if tab is not None:
                 if tab.pending_url and not tab.on_home:
@@ -1395,7 +1420,7 @@ class BrowserTab(QWidget):
                 else:
                     self._show_surface(tab)
                 self._sync_toolbar()
-            show_toast(self.pages, "The browser engine stopped and has been restarted.")
+            show_toast(self.pages, said)
         finally:
             self._recovering = False
 
@@ -1845,7 +1870,9 @@ class BrowserTab(QWidget):
     # ---- picture in picture ----
     def _sync_pip_button(self, tab):
         page = tab is not None and not tab.on_home
-        self.pip_btn.setEnabled(bool(page and (tab.has_video or tab.media or tab.pip)))
+        usable = bool(page and (tab.has_video or tab.media or tab.pip))
+        self.pip_btn.setEnabled(usable)
+        self.pip_btn.setVisible(usable)
         self.pip_btn.tint = self._t["brand"] if page and tab.pip else None
         self.pip_btn.set_tip("Close picture in picture (Alt+P)" if page and tab.pip
                              else "Picture in picture (Alt+P)")
@@ -1923,9 +1950,7 @@ class BrowserTab(QWidget):
         if added:
             browser_data.add_bookmark(url, tab.title or url)
             existing = {"url": url, "title": tab.title or url}
-            if not self.bookmarks_bar.isVisible():
-                browser_data.set_pref("bookmarks_bar", True)
-                self.bookmarks_bar.setVisible(True)
+            browser_data.set_pref("bookmarks_bar", True)
             self._bookmarks_changed()
             self.bookmarks_bar.flash(url)
         popup = BookmarkPopup(self, self._t, self._dark, existing.get("title") if "title" in existing else url, added)
@@ -1972,8 +1997,38 @@ class BrowserTab(QWidget):
         self._sync_toolbar()
         self._refresh_completer()
         self.home.refresh()
-        if self.bookmarks_bar.isVisible():
-            self.bookmarks_bar.set_bookmarks(browser_data.load_bookmarks())
+        self._sync_bookmarks_bar()
+
+    def _sync_bookmarks_bar(self):
+        """The bar when it's wanted and has something on it; otherwise the toolbar's button leads to them, so there
+        is one way in at a time, not two."""
+        bookmarks = browser_data.load_bookmarks()
+        show = bool(browser_data.get_pref("bookmarks_bar", True)) and bool(bookmarks)
+        if show:
+            self.bookmarks_bar.set_bookmarks(bookmarks)
+        changed = self.bookmarks_bar.isHidden() == show
+        self.bookmarks_bar.setVisible(show)
+        self.bookmarks_btn.setVisible(not show)
+        if changed and hasattr(self, "pages"):
+            self.update()
+            QTimer.singleShot(0, self._apply_home_backdrop)
+
+    def _move_bookmark(self, url, index):
+        browser_data.move_bookmark(url, index)
+        self._bookmarks_changed()
+
+    def _import_bookmarks(self):
+        added = browser_data.import_bookmarks()
+        if added:
+            self._bookmarks_changed()
+        show_toast(self.pages, "Added %d bookmark%s from your other browsers." % (added, "" if added == 1 else "s")
+                   if added else "No new bookmarks found in Chrome, Edge or Brave.",
+                   kind="success" if added else "info")
+
+    def _sync_extensions_button(self):
+        """There when something has been added (the menu always has Extensions)."""
+        from app.core import extensions as core
+        self.extensions_btn.setVisible(bool(core.known()))
 
     # ---- the update notice ----
     def show_update_notice(self, release):
@@ -2003,13 +2058,9 @@ class BrowserTab(QWidget):
         QTimer.singleShot(400, self._apply_home_backdrop)
 
     def _toggle_bookmarks_bar(self):
-        on = not self.bookmarks_bar.isVisible()
+        on = not bool(browser_data.get_pref("bookmarks_bar", True))
         browser_data.set_pref("bookmarks_bar", on)
-        if on:
-            self.bookmarks_bar.set_bookmarks(browser_data.load_bookmarks())
-        self.bookmarks_bar.setVisible(on)
-        self.update()
-        QTimer.singleShot(0, self._apply_home_backdrop)
+        self._sync_bookmarks_bar()
 
     def _open_bookmark(self, url, background):
         """A bookmark opens in a new tab, so the page you're on stays put.
@@ -2031,19 +2082,21 @@ class BrowserTab(QWidget):
         self._open_link(cur, url, background=background)
 
     def _show_bookmarks_panel(self, anchor=None):
-        anchor = anchor or self.bookmarks_btn
+        anchor = anchor or (self.bookmarks_btn if self.bookmarks_bar.isHidden() else self.bookmarks_bar.all_btn)
         tab = self._current()
         page = tab is not None and not tab.on_home and (tab.url or "").startswith(("http://", "https://"))
         bookmarks = browser_data.load_bookmarks()
         added = page and browser_data.is_bookmarked(bookmarks, tab.url)
         panel = BookmarksPanel(self, self._t, self._dark, bookmarks,
-                               bar_visible=self.bookmarks_bar.isVisible(), can_add=page, added=added)
+                               bar_visible=bool(browser_data.get_pref("bookmarks_bar", True)), can_add=page,
+                               added=added)
+        panel.import_wanted.connect(self._import_bookmarks)
         panel.open_url.connect(self._open_bookmark)
         panel.remove_requested.connect(self._remove_bookmark)
         panel.edit_requested.connect(self.edit_bookmark)
         panel.add_current.connect(self.bookmark_current)
-        panel.bar_toggled.connect(lambda on: self._toggle_bookmarks_bar() if on != self.bookmarks_bar.isVisible()
-                                  else None)
+        panel.bar_toggled.connect(lambda on: self._toggle_bookmarks_bar()
+                                  if on != bool(browser_data.get_pref("bookmarks_bar", True)) else None)
         panel.open_under(anchor)
         return panel
 
@@ -2133,15 +2186,18 @@ class BrowserTab(QWidget):
         return action
 
     def _set_secure_dns(self, key):
-        """Names looked up over an encrypted connection: the app's downloads at once, the Browser's pages from its
-        next start (its engine takes the setting only when it starts)."""
+        """Names looked up over an encrypted connection, for downloads and pages alike (the engine takes the
+        setting only as it starts, so it is restarted and the tabs reload)."""
         from app.utils import secure_dns
         if key == secure_dns.current():
             return
         browser_data.set_pref("secure_dns", key)
         secure_dns.apply(key)
-        show_toast(self.pages, "Secure DNS %s. Restart the app for the Browser to use it; downloads use it now."
-                   % ("off" if key == "off" else "on: " + secure_dns.PROVIDERS[key][0]), kind="info", ms=8000)
+        said = "Secure DNS %s." % ("off" if key == "off" else "on: " + secure_dns.PROVIDERS[key][0])
+        if self.services.running():
+            self._restart_engine(said)
+        else:
+            show_toast(self.pages, said)
 
     def _show_menu(self):
         t = self._t
@@ -2161,13 +2217,15 @@ class BrowserTab(QWidget):
         bm = style_menu(menu.addMenu(icon("star", muted), "Bookmarks"), t)
         a = bm.addAction("Show bookmarks bar\tCtrl+Shift+B")
         a.setCheckable(True)
-        a.setChecked(self.bookmarks_bar.isVisible())
+        a.setChecked(bool(browser_data.get_pref("bookmarks_bar", True)))
         a.triggered.connect(self._toggle_bookmarks_bar)
+        bm.addAction("All bookmarks\tCtrl+Shift+O").triggered.connect(lambda: self._show_bookmarks_panel())
+        bm.addAction("Import from Chrome / Edge").triggered.connect(self._import_bookmarks)
         bm.addSeparator()
         bookmarks = browser_data.load_bookmarks()
         if not bookmarks:
             bm.addAction("No bookmarks yet").setEnabled(False)
-        for b in bookmarks[:40]:
+        for b in bookmarks[:30]:
             act = bm.addAction((b.get("title") or b.get("url", ""))[:60])
             act.setToolTip(b.get("url", ""))
             act.triggered.connect(lambda _c=False, u=b.get("url"): self._open_bookmark(u, False))
@@ -2187,58 +2245,36 @@ class BrowserTab(QWidget):
         menu.addSeparator()
 
         menu.addAction(self._zoom_row(menu))
-        for label, kind, fn in (("Find on page\tCtrl+F", "search", self._find),
-                                ("Print\tCtrl+P", "print", lambda: self.current_view().print_page()),
-                                ("Save page as\tCtrl+S", "save", lambda: self.current_view().save_page_as())):
-            a = menu.addAction(icon(kind, muted), label)
-            a.setEnabled(page)
-            a.triggered.connect(fn)
+        a = menu.addAction(icon("search", muted), "Find on page\tCtrl+F")
+        a.setEnabled(page)
+        a.triggered.connect(self._find)
         menu.addSeparator()
+        menu.addAction(icon("shield", muted), "Protection and VPN").triggered.connect(self._show_adguard_panel)
+        menu.addAction(icon("puzzle", muted), "Extensions").triggered.connect(self.extensions.show_panel)
 
-        engines = style_menu(menu.addMenu(icon("search", muted), "Search engine"), t)
+        prefs = style_menu(menu.addMenu(icon("sliders", muted), "Settings"), t)
+        engines = style_menu(prefs.addMenu("Search engine"), t)
         current_engine = browser_data.get_search_engine()
         for key, (label, _url) in browser_data.SEARCH_ENGINES.items():
             act = engines.addAction(label)
             act.setCheckable(True)
             act.setChecked(key == current_engine)
             act.triggered.connect(lambda _c=False, k=key: browser_data.set_search_engine(k))
-        from app.utils import secure_dns
-        dns = style_menu(menu.addMenu(icon("shield", muted), "Secure DNS"), t)
-        dns.setToolTipsVisible(True)
-        now = secure_dns.current()
-        for key, (label, _tpl, _ip) in secure_dns.PROVIDERS.items():
-            act = dns.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(key == now)
-            act.triggered.connect(lambda _c=False, k=key: self._set_secure_dns(k))
-        restore = menu.addAction("Reopen tabs on start")
+        restore = prefs.addAction("Reopen tabs on start")
         restore.setCheckable(True)
         restore.setChecked(bool(browser_data.get_pref("restore_tabs", True)))
         restore.triggered.connect(lambda on: browser_data.set_pref("restore_tabs", bool(on)))
-        sites, updated = safe_browsing.status()
-        guard = menu.addAction("Block dangerous sites")
-        guard.setCheckable(True)
-        guard.setChecked(bool(browser_data.get_pref("safe_browsing", True)))
-        guard.setToolTip("Phishing, malware and scam sites from open lists (URLhaus, The Block List "
-                         "Project): %s sites, updated %s" % (
-                             "{:,}".format(sites) if sites else "no",
-                             time.strftime("%d %b %H:%M", time.localtime(updated)) if updated else "not yet"))
-        guard.triggered.connect(self._set_safe_browsing)
-        menu.addAction(icon("trash", muted), "Clear browsing data...").triggered.connect(self._clear_data_dialog)
-        menu.addSeparator()
+        prefs.addAction("Clear browsing data...").triggered.connect(self._clear_data_dialog)
 
-        a = menu.addAction(icon("external", muted), "Open in your default browser")
-        a.setEnabled(page)
-        a.triggered.connect(lambda: webbrowser.open(self._cur.url))
-        a = menu.addAction(icon("code", muted), "Developer tools\tF12")
-        a.setEnabled(page)
-        a.triggered.connect(lambda: self.current_view().open_devtools())
-        a = menu.addAction(icon("gauge", muted), "Browser task manager")
-        a.setEnabled(page)
-        a.triggered.connect(lambda: self.current_view().open_task_manager())
-        a = menu.addAction(icon("shield", muted), "AdGuard filters and settings")
-        a.setEnabled(bool(self.services.adguard_id))
-        a.triggered.connect(self._open_adguard_settings)
+        more = style_menu(menu.addMenu(icon("dots", muted), "More tools"), t)
+        for label, fn in (("Print\tCtrl+P", lambda: self.current_view().print_page()),
+                          ("Save page as\tCtrl+S", lambda: self.current_view().save_page_as()),
+                          ("Open in your default browser", lambda: webbrowser.open(self._cur.url)),
+                          ("Developer tools\tF12", lambda: self.current_view().open_devtools()),
+                          ("Browser task manager", lambda: self.current_view().open_task_manager())):
+            a = more.addAction(label)
+            a.setEnabled(page)
+            a.triggered.connect(fn)
         menu.exec(self.menu_btn.mapToGlobal(QPoint(self.menu_btn.width() - menu.sizeHint().width(),
                                                    self.menu_btn.height() + 4)))
 
@@ -2300,8 +2336,18 @@ class BrowserTab(QWidget):
                            "load, without ad blocking." % self.services.adguard_error.rstrip("."))
             else:
                 message = "AdGuard is still starting -- it takes a few seconds the first time."
+        from app.utils import secure_dns
         panel = AdGuardPanel(self, self._t, self._dark, host,
-                             tab.adguard if tab is not None else None, available, message)
+                             tab.adguard if tab is not None else None, available, message,
+                             dns=secure_dns.current(), providers=secure_dns.PROVIDERS,
+                             safe=bool(browser_data.get_pref("safe_browsing", True)),
+                             can_retry=bool(getattr(self.services, "adguard_error", None)))
+        panel.dns_chosen.connect(self._set_secure_dns)
+        panel.safe_toggled.connect(self._set_safe_browsing)
+        panel.vpn_toggled.connect(lambda e, on: self.extensions.set_enabled(e, on))
+        panel.vpn_opened.connect(self.extensions.open)
+        panel.vpn_wanted.connect(self._find_vpn)
+        panel.retry.connect(lambda: self._restart_engine("The browser was restarted."))
         panel.site_toggled.connect(lambda protect: self._set_site_protection(protect))
         panel.pause_toggled.connect(lambda paused: self.services.set_paused_everywhere(
             paused, lambda _r: self._after_adguard_change()))
@@ -2310,7 +2356,21 @@ class BrowserTab(QWidget):
         panel.closed.connect(lambda: setattr(self, "_panel", None))
         self._panel = panel
         panel.open_under(self.shield_btn)
+        if self.services.extensions_ready():
+            def vpns(items, p=panel):
+                try:
+                    p.set_vpns([e for e in items if _VPN.search("%s %s" % (e["name"],
+                                                                          e["meta"].get("description", "")))])
+                except RuntimeError:        # the panel was closed meanwhile
+                    pass
+            self.services.extensions_list(vpns)
+        else:
+            panel.set_vpns([])
         self._poll_adguard()
+
+    def _find_vpn(self):
+        from app.core import extensions as core
+        self._create_tab(url=core.STORE + "search/vpn", activate=True)
 
     def _set_site_protection(self, protect):
         tab = self._current()

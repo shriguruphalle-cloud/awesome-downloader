@@ -24,6 +24,7 @@ Chromium surface. A backdrop the app paints is opaque, identical on every
 machine and in every window state, and cheap to composite. The acrylic look
 is still one setting away (Settings > Appearance > Backdrop).
 """
+import math
 import os
 import random
 
@@ -155,6 +156,25 @@ def _ellipse_glow(p, w, h, color, alpha, centre, radii, fade_at):
     p.scale(rx, ry)
     p.setPen(Qt.PenStyle.NoPen)
     p.fillRect(QRectF(-cx / rx, -cy / ry, w / rx, h / ry), QBrush(g))
+    p.restore()
+
+
+def _ribbon(p, w, h, color, alpha, centre, angle, size):
+    """One long, thin, soft-edged band of light: `size` is (half length, half width) as fractions of the field."""
+    span = math.hypot(w, h)
+    g = QRadialGradient(QPointF(0, 0), 1.0)
+    for i in range(7):
+        t = i / 6.0
+        c = QColor(*color)
+        c.setAlphaF(alpha * _smooth_fade(t))
+        g.setColorAt(t, c)
+    p.save()
+    p.translate(w * centre[0], h * centre[1])
+    p.rotate(angle)
+    p.scale(max(1.0, span * size[0]), max(1.0, span * size[1]))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(g))
+    p.drawEllipse(QPointF(0, 0), 1.0, 1.0)
     p.restore()
 
 
@@ -294,6 +314,16 @@ def render_backdrop(width, height, dark=True, dpr=1.0, band=0):
         _ellipse_glow(p, w, h, color, alpha, centre, radii, fade_at)
     if rig.get("sheen"):
         _sheen(p, w, h, *rig["sheen"])
+    # two soft ribbons of light across the field, in the palette's own colours, and the edges settling darker
+    if len(rig["glows"]) > 1:
+        strength = 0.085 if dark else 0.16
+        _ribbon(p, w, h, rig["glows"][1][0], strength, (0.80, 0.42), -58.0, (0.62, 0.070))
+        _ribbon(p, w, h, rig["glows"][0][0], strength * 0.8, (0.16, 0.86), -38.0, (0.56, 0.060))
+    edge = QRadialGradient(QPointF(w / 2.0, h * 0.42), max(w, h) * 0.78)
+    edge.setColorAt(0.0, QColor(0, 0, 0, 0))
+    edge.setColorAt(0.62, QColor(0, 0, 0, 0))
+    edge.setColorAt(1.0, QColor(0, 0, 0, 64 if dark else 18))
+    p.fillRect(0, 0, w, h, QBrush(edge))
     p.fillRect(0, 0, w, h, QBrush(_noise_tile(max(1, int(round(rig["dither"] * 0.9))))))
     p.end()
 
@@ -433,6 +463,12 @@ def paint_glass(p, widget, rect=None, radius=16.0, tier=0, dark=None, sample=Tru
     if sample:
         # the grain of frosted glass: what tells it apart from a tinted pane
         p.fillPath(path, QBrush(_noise_tile(spec["grain"])))
+        # light caught in the pane, strongest near its upper left corner
+        reach = max(220.0, rect.width() * 0.55)
+        caught = QRadialGradient(QPointF(rect.left() + rect.width() * 0.12, rect.top()), reach)
+        caught.setColorAt(0.0, QColor(255, 255, 255, 20 if dark else 70))
+        caught.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillPath(path, QBrush(caught))
 
     # The rim: lit where it faces the light, nearly gone along the sides, a faint return opposite.
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -481,7 +517,7 @@ def paint_contact_shadow(p, rect, radius, dark, depth=3.0):
     if depth <= 0:
         return
     tone = (0, 0, 0) if dark else (30, 45, 90)
-    strengths = (0.16, 0.09, 0.05) if dark else (0.085, 0.055, 0.035)
+    strengths = (0.17, 0.13, 0.09, 0.06, 0.03) if dark else (0.085, 0.065, 0.045, 0.030, 0.018)
     panel = glass_path(rect, radius)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)

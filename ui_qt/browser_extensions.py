@@ -222,6 +222,7 @@ class ExtensionManager(QObject):
 
     def _load(self, folder, name, done=None):
         def ok(ext):
+            self.tab._sync_extensions_button()
             self._say("%s added. It works on pages you open or reload from now." % ext.Name, "success", ms=6000)
             self._reload_page()
             if done:
@@ -238,7 +239,7 @@ class ExtensionManager(QObject):
         menu = style_menu(QMenu(self.tab), self.tab._t)
         menu.addAction("A .crx package…", self._pick_crx)
         menu.addAction("A folder…", self._pick_folder)
-        menu.exec(self.tab.extensions_btn.mapToGlobal(self.tab.extensions_btn.rect().bottomLeft()))
+        menu.exec(self._anchor().mapToGlobal(self._anchor().rect().bottomLeft()))
 
     def _pick_crx(self):
         path, _f = QFileDialog.getOpenFileName(self.tab, "Add an extension", "", "Extensions (*.crx *.zip)")
@@ -264,6 +265,10 @@ class ExtensionManager(QObject):
             return
         self._load(folder, os.path.basename(path))
 
+    def _anchor(self):
+        """The toolbar button its windows open under: its own, or the menu's while nothing is added."""
+        return self.tab.menu_btn if self.tab.extensions_btn.isHidden() else self.tab.extensions_btn
+
     # ---- using ----
     def show_panel(self):
         if not self.services.extensions_ready():
@@ -276,7 +281,7 @@ class ExtensionManager(QObject):
             panel = ExtensionsPanel(self, items, page_id, self.tab._t, self.tab._dark, self.tab)
             panel.closed.connect(lambda: setattr(self.tab, "_panel", None))
             self.tab._panel = panel
-            panel.open_under(self.tab.extensions_btn)
+            panel.open_under(self._anchor())
         self.services.extensions_list(got)
 
     def _page(self, e, rel):
@@ -296,7 +301,7 @@ class ExtensionManager(QObject):
     def open_window(self, url, title):
         win = ExtensionWindow(self.services.engine, url, title,
                               lambda u: self.tab._create_tab(url=u, activate=True), self.tab)
-        btn = self.tab.extensions_btn
+        btn = self._anchor()
         at = btn.mapToGlobal(btn.rect().bottomRight())
         win.move(at.x() - win.width(), at.y() + 8)
         win.show()
@@ -326,6 +331,7 @@ class ExtensionManager(QObject):
     def remove(self, e, done=None):
         def ok(*_a):
             core.forget(e["id"], e["name"])
+            self.tab._sync_extensions_button()
             self._say("%s removed." % e["name"], "success")
             self._reload_page()
             if done:

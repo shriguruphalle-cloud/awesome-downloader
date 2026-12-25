@@ -2,6 +2,7 @@
 separate from download_history.py, which tracks completed *downloads*, not
 pages browsed. Same load/save shape as that module on purpose.
 """
+import json
 import os
 import time
 
@@ -85,6 +86,65 @@ def remove_bookmark(url):
     bookmarks = [b for b in load_bookmarks() if b.get("url") != url]
     _save(BOOKMARKS_PATH, bookmarks)
     return bookmarks
+
+
+def move_bookmark(url, index):
+    """The bookmark at `url` moved to position `index` in the list."""
+    bookmarks = load_bookmarks()
+    item = next((b for b in bookmarks if b.get("url") == url), None)
+    if item is None:
+        return bookmarks
+    bookmarks.remove(item)
+    bookmarks.insert(max(0, min(index, len(bookmarks))), item)
+    _save(BOOKMARKS_PATH, bookmarks)
+    return bookmarks
+
+
+_OTHER_BROWSERS = (("Google", "Chrome"), ("Microsoft", "Edge"), ("BraveSoftware", "Brave-Browser"))
+
+
+def other_browser_bookmarks():
+    """[(url, title)] saved in Chrome, Edge and Brave on this PC (their bookmark files are plain JSON)."""
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("type") == "url" and str(node.get("url", "")).startswith(("http://", "https://")):
+                found.append((node["url"], node.get("name") or ""))
+            for child in node.get("children") or []:
+                walk(child)
+
+    home = os.environ.get("LOCALAPPDATA", "")
+    for maker, name in _OTHER_BROWSERS:
+        root = os.path.join(home, maker, name, "User Data")
+        try:
+            profiles = [p for p in os.listdir(root) if p == "Default" or p.startswith("Profile ")]
+        except OSError:
+            continue
+        for profile in sorted(profiles):
+            try:
+                with open(os.path.join(root, profile, "Bookmarks"), encoding="utf-8") as f:
+                    roots = json.load(f).get("roots") or {}
+            except (OSError, ValueError):
+                continue
+            for key in ("bookmark_bar", "other", "synced"):
+                walk(roots.get(key))
+    return found
+
+
+def import_bookmarks():
+    """Adds what the other browsers have that isn't here already; how many that was."""
+    bookmarks = load_bookmarks()
+    have = {b.get("url") for b in bookmarks}
+    added = 0
+    for url, title in other_browser_bookmarks():
+        if url not in have:
+            have.add(url)
+            bookmarks.append({"url": url, "title": title.strip()})
+            added += 1
+    if added:
+        _save(BOOKMARKS_PATH, bookmarks)
+    return added
 
 
 def load_history():
