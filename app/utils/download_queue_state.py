@@ -8,7 +8,6 @@ url+save_dir resumes the existing .part file via HTTP Range requests
 automatically (yt-dlp's own default continuedl behavior), so nothing else
 needs to be tracked.
 """
-import json
 import os
 
 from .. import config

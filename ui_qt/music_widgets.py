@@ -1710,7 +1710,6 @@ class Rail(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from .widgets.wordmark import GradientLine
         self.setFixedWidth(look.RAIL_W + 36)
         self._pal = look.DEFAULT
         outer = QVBoxLayout(self)

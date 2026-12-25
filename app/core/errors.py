@@ -55,7 +55,7 @@ _RULES = [
      "It may have been deleted or made private."),
     (r"unsupported url",
      "This site or link isn't supported.",
-     "Check the link opens a video page, not a search or home page."),
+     "Open the page in the Browser tab, start the video, then press Download there."),
     (r"requested format is not available|no video formats found",
      "That quality isn't available for this video.",
      "Pick a different resolution and try again."),
@@ -78,6 +78,10 @@ _RULES = [
     (r"permission denied|access is denied|errno 13",
      "Windows refused to write the file.",
      "Choose a Save to folder you own, such as Downloads."),
+    # a reset or a name that won't resolve, for one site while others work, is the network refusing it
+    (r"connection was reset|connection reset by peer|curl: \(35\)",
+     "Your network is blocking this site.",
+     "Turn on a VPN (or a VPN extension in the Browser tab), then try again."),
     (r"timed out|timeout|getaddrinfo failed|name or service not known|"
      r"network is unreachable|connection (?:reset|refused|aborted)|"
      r"temporary failure in name resolution|urlopen error|could not resolve host|"

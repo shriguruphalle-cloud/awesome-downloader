@@ -2,7 +2,6 @@
 Downloader tab, and fully-downloaded torrents) for the Download History tab:
 title, kind, the actual file (for Play) and its folder (for Open Folder).
 """
-import json
 import os
 import time
 

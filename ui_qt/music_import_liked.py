@@ -12,7 +12,6 @@ here logs an address, because a sign-in's addresses can carry secrets.
 The songs then go to music_brain.import_liked, which matches them, likes them and
 keeps them as a playlist, and can carry on with this sheet hidden.
 """
-import json
 import os
 import shutil
 from urllib.parse import urlsplit

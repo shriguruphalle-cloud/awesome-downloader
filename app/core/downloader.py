@@ -7,9 +7,11 @@ back via root.after(...).
 import glob
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 
@@ -17,6 +19,7 @@ import yt_dlp
 
 from ..logging_setup import get_logger
 from ..utils import browser_cookies
+from . import page_media
 
 logger = get_logger("downloader")
 
@@ -49,7 +52,7 @@ USER_AGENT = (
 # on any machine where it isn't bundled or the installed version isn't
 # one yt-dlp accepts, instead of hard-failing every single download.
 try:
-    from yt_dlp.networking._curlcffi import CurlCFFIRH as _  # noqa: F401
+    from yt_dlp.networking._curlcffi import CurlCFFIRH as _CurlCffi  # noqa: F401  (imported to see that it can be)
     from yt_dlp.networking.impersonate import ImpersonateTarget
     IMPERSONATE_TARGET = ImpersonateTarget.from_str("chrome")
 except ImportError:
@@ -175,28 +178,61 @@ VIDEO_FORMAT_SORT = ["res", "fps", "vcodec:h264", "acodec:aac"]
 
 
 _JS = None
+# name -> where its installer puts it, for when it isn't on the PATH this program was started with
+_JS_HOMES = {
+    "deno": (r"%USERPROFILE%\.deno\bin\deno.exe", r"%LOCALAPPDATA%\Microsoft\WinGet\Links\deno.exe"),
+    "node": (r"%PROGRAMFILES%\nodejs\node.exe", r"%LOCALAPPDATA%\Programs\nodejs\node.exe"),
+    "bun": (r"%USERPROFILE%\.bun\bin\bun.exe",),
+    "quickjs": (),
+}
 
 
 def _js_runtimes():
-    """The JavaScript runtimes installed here (Deno, Node), for yt-dlp."""
+    """The JavaScript runtimes here (Deno, Node, Bun, QuickJS), for yt-dlp: YouTube's players set a challenge
+    that needs one, and without it most of a video's qualities are withheld."""
     global _JS
     if _JS is None:
-        import shutil
+        from .. import config
         _JS = {}
-        for name in ("deno", "node"):
-            path = shutil.which(name)
+        for name, homes in _JS_HOMES.items():
+            exe = "qjs" if name == "quickjs" else name
+            bundled = os.path.join(config.BASE_DIR, "vendor", exe + ".exe")
+            path = shutil.which(exe) or next(
+                (p for p in [bundled] + [os.path.expandvars(h) for h in homes] if os.path.isfile(p)), None)
             if path:
                 _JS[name] = {"path": path}
     return dict(_JS)
 
 
 _REFERERS = {}
+_FALLBACKS = {}
 
 
 def remember_referer(url, referer):
     """The page a stream was loaded from: many hosts serve a stream only to the page that embeds it."""
     if url and referer:
         _REFERERS[url] = referer
+
+
+def remember_fallback(url, other, referer=None):
+    """Another address of the same video -- the stream its page played, a post's own file -- for when `url`
+    can't be read."""
+    if url and other and other != url:
+        _FALLBACKS[url] = other
+        remember_referer(other, referer)
+
+
+def _proxy_for_downloads():
+    """With Secure DNS on, downloads go through the same local resolver the Browser tab uses: the downloader's
+    Chrome-like networking looks names up itself, past the app's own setting."""
+    try:
+        from ..utils import secure_dns
+        if secure_dns.current() == "off":
+            return None
+        port = secure_dns.proxy_port()
+        return "http://127.0.0.1:%d" % port if port else None
+    except Exception:   # noqa: BLE001
+        return None
 
 
 def base_ydl_opts(cookies_from_browser=None, url=None):
@@ -253,6 +289,9 @@ def base_ydl_opts(cookies_from_browser=None, url=None):
     }
     if IMPERSONATE_TARGET is not None:
         opts["impersonate"] = IMPERSONATE_TARGET
+    proxy = _proxy_for_downloads()
+    if proxy:
+        opts["proxy"] = proxy
     runtimes = _js_runtimes()
     if runtimes:
         # YouTube's players set a JavaScript challenge; without a runtime to
@@ -342,37 +381,9 @@ def _video_site_without_video(info):
 
 
 def embedded_source(url):
-    """The video a page shows from somewhere else, for when no extractor can read the page itself: its embed link,
-    its og:video, its structured VideoObject, or a player in an iframe. A Yandex video preview, for one, only shows
-    another site's player -- and yt-dlp's Yandex reader broke when Yandex changed its page. None when there's none."""
-    import html as _html
-    import re
-    from urllib.parse import unquote, urljoin
-    try:
-        from curl_cffi import requests as creq
-        page = creq.get(url, impersonate="chrome", timeout=20).text
-    except Exception:   # noqa: BLE001
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                page = r.read(4_000_000).decode("utf-8", "replace")
-        except Exception:   # noqa: BLE001
-            return None
-    found = []
-    for pat in (r'"embedUrl"\s*:\s*"([^"]+)"', r'property="og:video(?::secure_url|:url)?"\s+content="([^"]+)"',
-                r'content="([^"]+)"\s+property="og:video(?::secure_url|:url)?"', r'"contentUrl"\s*:\s*"([^"]+)"',
-                r'<iframe[^>]+src="([^"]+)"'):
-        for m in re.findall(pat, page):
-            m = _html.unescape(m.replace("\\/", "/"))
-            # a player page that carries the real iframe inside its own address (Yandex's does)
-            inner = re.search(r'src(?:%3D|=)(?:%22|")(https?[^"%]+(?:%[0-9A-Fa-f]{2}[^"%]*)*?)(?:%22|")', m)
-            if inner:
-                m = unquote(inner.group(1))
-            m = urljoin(url, "https:" + m if m.startswith("//") else m)
-            if m.startswith("http") and m.split("#")[0] != url.split("#")[0] and m not in found and \
-                    not re.search(r"(yastatic|googletagmanager|doubleclick|facebook\.com/plugins|recaptcha)", m):
-                found.append(m)
-    return found[0] if found else None
+    """The first video a page shows from somewhere else, or None."""
+    found = page_media.find(url)
+    return found[0][0] if found else None
 
 
 _playlists = {}
@@ -418,8 +429,6 @@ def _inline_playlist(url):
     if not url.startswith("data:") or "mpegurl" not in url[:80].lower():
         return url
     import base64
-    import hashlib
-    import tempfile
     head, _, data = url.partition(",")
     if ";base64" in head:
         data = data.strip().replace("-", "+").replace("_", "/")
@@ -436,21 +445,45 @@ def _inline_playlist(url):
     return local
 
 
+_UNREADABLE_PAGE = ("unsupported url", "unable to extract", "no video formats", "didn't give a video",
+                    "is not a valid url", "failed to parse json", "did not get any data blocks")
+MAX_CANDIDATES = 6
+
+
 def _via_embed(url, attempt):
-    """`attempt(url)`, and when the page itself can't be read, once more with the video it embeds."""
+    """`attempt(url)`; when the page itself can't be read, then what else is known of it -- the stream the
+    Browser tab saw it play, the players it embeds, the files its source names -- each in turn."""
     url = _inline_playlist(url)
     try:
         return attempt(url)
+    except DownloadCancelled:
+        raise
     except yt_dlp.utils.DownloadError as e:
+        fallback = _FALLBACKS.get(url)
         msg = str(e).lower()
-        if not any(w in msg for w in ("unsupported url", "unable to extract", "no video formats",
-                                      "didn't give a video", "is not a valid url")):
+        unreadable = any(w in msg for w in _UNREADABLE_PAGE)
+        if not fallback and not unreadable:
             raise
-        alt = embedded_source(url)
-        if not alt:
+        first_error = e
+    if fallback:
+        logger.info("%s didn't work; trying its other address", url)
+        try:
+            return attempt(_inline_playlist(fallback))
+        except DownloadCancelled:
             raise
-        logger.info("%s can't be read itself; trying the video it embeds: %s", url, alt)
-        return attempt(alt)
+        except yt_dlp.utils.DownloadError:
+            logger.info("The other address of %s didn't work either", url, exc_info=True)
+    if unreadable:
+        for candidate, referer in page_media.find(url)[:MAX_CANDIDATES]:
+            remember_referer(candidate, referer)
+            logger.info("%s can't be read itself; trying what it plays: %s", url, candidate)
+            try:
+                return attempt(candidate)
+            except DownloadCancelled:
+                raise
+            except yt_dlp.utils.DownloadError:
+                logger.info("That didn't work", exc_info=True)
+    raise first_error
 
 
 def fetch_info_with_sizes(url, cookies_from_browser=None):
@@ -535,7 +568,7 @@ def _fetch_info_with_sizes(url, cookies_from_browser=None):
 # How many entries of a playlist or channel get stacked at once. A channel
 # can list tens of thousands; the first few hundred is what anyone means by
 # "download this playlist", and it keeps the queue usable.
-PLAYLIST_LIMIT = 300
+PLAYLIST_LIMIT = 1000
 
 # The heights offered for a playlist entry, whose real formats are not known
 # until it is downloaded (the whole point of the flat listing above). The
@@ -699,6 +732,7 @@ def split_media(url, cookies_from_browser=None, progress=None, cancelled=None):
     "note"} -- videos in the queue's entry shape, images in the Images
     tab's. Raises like the other fetches (a login wall included)."""
     from . import instagram, link_router
+    url = instagram.resolve_share(url)
     route = link_router.classify(url)
 
     if route.kind == "ig_profile":
@@ -995,6 +1029,8 @@ def fetch_thumbnail_image(url, size=(160, 90)):
 
 
 def _fetch_thumbnail_bytes(url, with_content_type=False):
+    if url.startswith("//"):        # YouTube's channel pictures come without their scheme
+        url = "https:" + url
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = resp.read()
@@ -1092,9 +1128,16 @@ def run_with_client_fallback(opts, url):
         # handed to FFmpeg instead, the bundled one has crashed on them
         # ("ffmpeg exited with code 3436169992")
         opts = {**opts, "hls_prefer_native": True}
+    namer = opts.get("_awd_namer")
+
+    def fetch(ydl):
+        if namer is not None:
+            ydl.add_post_processor(namer, when="video")
+        return ydl.extract_info(url, download=True)
+
     for attempt in range(3):
         try:
-            return _run(opts, url, lambda ydl: ydl.extract_info(url, download=True)), None
+            return _run(opts, url, fetch), None
         except yt_dlp.utils.DownloadError as e:
             last_error = e
             msg = str(e)
@@ -1112,15 +1155,48 @@ def run_with_client_fallback(opts, url):
                         "(likely an expired signed URL on a large/slow download, "
                         "not a real block)", attempt + 1, url)
 
-    for client in ("android", "ios", "web_creator", "tv"):
+    if not _is_youtube(url):
+        # a host that serves its files only to its own pages
+        if "Referer" not in opts.get("http_headers", {}):
+            parts = urllib.parse.urlsplit(url)
+            referred = {**opts, "http_headers": dict(opts.get("http_headers") or {},
+                                                     Referer="%s://%s/" % (parts.scheme, parts.netloc))}
+            try:
+                return _run(referred, url, fetch), None
+            except yt_dlp.utils.DownloadError as e:
+                logger.info("403 with the site as referer too for %s: %s", url, str(e)[:160])
+        raise last_error
+
+    wanted = opts.get("_awd_height") or 1080
+    best = None                    # (height, client, options)
+    for client in YOUTUBE_CLIENTS:
+        retry_opts = dict(opts)
+        retry_opts["extractor_args"] = {"youtube": {"player_client": [client]}}
         try:
-            retry_opts = dict(opts)
-            retry_opts["extractor_args"] = {"youtube": {"player_client": [client]}}
-            return _run(retry_opts, url, lambda ydl: ydl.extract_info(url, download=True)), client
-        except Exception:
-            logger.info("403 client-fallback '%s' also failed for %s", client, url)
+            height = _tallest(retry_opts, url)
+        except Exception:   # noqa: BLE001
+            logger.info("403 client-fallback '%s' can't read %s", client, url)
             continue
+        if best is None or height > best[0]:
+            best = (height, client, retry_opts)
+        if height >= wanted:
+            break
+    if best:
+        try:
+            return _run(best[2], url, fetch), best[1]
+        except Exception:   # noqa: BLE001
+            logger.info("403 client-fallback '%s' also failed for %s", best[1], url)
     raise last_error
+
+
+# YouTube's other players, the ones with the most qualities first
+YOUTUBE_CLIENTS = ("tv", "web_safari", "android_vr", "ios", "android")
+
+
+def _tallest(opts, url):
+    """The greatest height these options are offered for `url` (nothing downloaded)."""
+    info = _run(dict(opts), url, lambda ydl: ydl.extract_info(url, download=False, process=False))
+    return max((f.get("height") or 0 for f in (info or {}).get("formats") or []), default=0)
 
 
 def _ffmpeg_failed(e):
@@ -1199,19 +1275,101 @@ def _clip_by_hand(opts, url, save_dir, time_range, ext, audio_bitrate=None):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _outtmpl(save_dir, url, name):
-    """Files are named after their title. A direct file link has none of its
-    own (the server's file name is a string of digits), so it takes the name
-    it was queued with."""
-    if name and is_direct_media_url(url):
-        safe = yt_dlp.utils.sanitize_filename(name, restricted=False)[:120].strip() or "video"
-        return os.path.join(save_dir, safe.replace("%", "%%") + ".%(ext)s")
-    return os.path.join(save_dir, "%(title)s.%(ext)s")
+def _outtmpl(save_dir):
+    """Files are named after their title, or the name they were queued with (see _Namer)."""
+    return os.path.join(save_dir.replace("%", "%%"), "%(awd_name,title).150B.%(ext)s")
+
+
+_NAMES_LOCK = threading.Lock()
+_NAMES = set()                  # (folder, name) a running download is writing
+_VIDEO_OUT = (".mkv", ".mp4", ".webm", ".mov", ".m4v")
+# an audio download passes through whatever the site serves before it becomes an MP3
+_AUDIO_OUT = (".mp3", ".m4a", ".opus", ".webm", ".mp4", ".mkv")
+# titles a site gives every one of an account's videos, or a stream's own file name
+_NO_TITLE = re.compile(r"^((video|post|reel|story) by |(master|index|playlist|videoplayback|video|hls)([-_ .]|$))",
+                       re.I)
+
+
+def _file_title(info, url, name):
+    title = (info.get("title") or "").strip()
+    name = (name or "").strip()
+    if name.startswith(("http://", "https://")):
+        name = ""
+    stream = url in _REFERERS or urllib.parse.urlparse(url).path.lower().endswith((".m3u8", ".mpd"))
+    if name and (stream or is_direct_media_url(url) or not title or _NO_TITLE.match(title)):
+        title = name
+    title = title or str(info.get("id") or "video")
+    return yt_dlp.utils.sanitize_filename(title, restricted=False)[:120].strip(" .") or "video"
+
+
+class _Namer(yt_dlp.postprocessor.common.PostProcessor):
+    """Gives each download a file name of its own, before anything is written.
+
+    Named by title alone, a second video with the same title was taken for "already downloaded" and skipped --
+    every reel but the first of an Instagram account, a re-download at a better quality that handed back the old
+    file -- and two at once wrote into one .part file."""
+
+    def __init__(self, folder, url, name, extensions):
+        super().__init__()
+        self.folder, self.url, self.name, self.extensions = folder, url, name, extensions
+        self.chosen = {}            # the video's id -> (stem, the reservation)
+
+    def run(self, info):
+        key = str(info.get("id") or info.get("webpage_url") or self.url)
+        if key not in self.chosen:          # a retry keeps the name, and so resumes its partial file
+            base = _file_title(info, self.url, self.name)
+            folder = os.path.normcase(os.path.abspath(self.folder))
+            stem, n = base, 1
+            with _NAMES_LOCK:
+                while (folder, stem.lower()) in _NAMES or any(
+                        os.path.exists(os.path.join(self.folder, stem + e)) for e in self.extensions):
+                    n += 1
+                    stem = "%s (%d)" % (base, n)
+                _NAMES.add((folder, stem.lower()))
+            self.chosen[key] = (stem, (folder, stem.lower()))
+        info["awd_name"] = self.chosen[key][0]
+        return [], info
+
+    def release(self):
+        with _NAMES_LOCK:
+            for _stem, reservation in self.chosen.values():
+                _NAMES.discard(reservation)
+        self.chosen.clear()
+
+
+def _space_guard(hook, save_dir):
+    """`hook`, ending a download at once -- and saying why -- when the drive can't hold it, instead of failing
+    at the last byte with a half-written file."""
+    checked = set()
+
+    def guarded(d):
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        if d.get("status") == "downloading" and total and d.get("filename") not in checked:
+            checked.add(d.get("filename"))
+            try:
+                free = shutil.disk_usage(save_dir).free
+            except OSError:
+                free = None
+            if free is not None and total - (d.get("downloaded_bytes") or 0) + 100 * 1024 * 1024 > free:
+                raise yt_dlp.utils.DownloadError(
+                    "No space left on device: this needs %.1f GB and %s has %.1f GB free."
+                    % (total / 1e9, os.path.splitdrive(os.path.abspath(save_dir))[0] or "the drive", free / 1e9))
+        hook(d)
+    return guarded
 
 
 def download_audio(url, save_dir, bitrate, progress_hook, time_range=None, cookies_from_browser=None, name=None):
     """Returns (info, mp3_path_or_None, used_fallback_client_or_None)."""
-    outtmpl = _outtmpl(save_dir, url, name)
+    namer = _Namer(save_dir, url, name, _AUDIO_OUT)
+    try:
+        return _via_embed(url, lambda u: _download_audio(u, save_dir, bitrate, progress_hook, time_range,
+                                                         cookies_from_browser, name, namer))
+    finally:
+        namer.release()
+
+
+def _download_audio(url, save_dir, bitrate, progress_hook, time_range, cookies_from_browser, name, namer):
+    outtmpl = _outtmpl(save_dir)
     opts = {
         **base_ydl_opts(cookies_from_browser, url),
         **range_ydl_opts(time_range),
@@ -1221,7 +1379,9 @@ def download_audio(url, save_dir, bitrate, progress_hook, time_range=None, cooki
         "no_warnings": False,
         "format": "bestaudio/best",
         "outtmpl": outtmpl,
-        "progress_hooks": [progress_hook],
+        "windowsfilenames": True,
+        "_awd_namer": namer,
+        "progress_hooks": [_space_guard(progress_hook, save_dir)],
         "postprocessors": [
             {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": bitrate}
         ],
@@ -1268,16 +1428,18 @@ _EXTRAS = ("writethumbnail", "writesubtitles", "subtitleslangs", "postprocessors
 
 
 def download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
-    return _via_embed(url, lambda u: _download_video(u, save_dir, height, progress_hook, time_range,
-                                                     cookies_from_browser, name))
+    namer = _Namer(save_dir, url, name, _VIDEO_OUT)
+    try:
+        return _via_embed(url, lambda u: _download_video(u, save_dir, height, progress_hook, time_range,
+                                                         cookies_from_browser, name, namer))
+    finally:
+        namer.release()
 
 
 def _unnamed_best(formats):
     """The better of formats that give no resolution at all (a site that labels its files only "HQ" and "LQ"):
     by their names, then by how big each file is (asked of the server, nothing downloaded). Without this, yt-dlp,
     seeing them as equal, took the last one listed -- the low one."""
-    import re
-
     def by_name(f):
         n = " ".join(str(f.get(k) or "") for k in ("format_id", "format_note", "format")).lower()
         score = 0
@@ -1298,6 +1460,9 @@ def _unnamed_best(formats):
             return int(r.headers.get("content-length") or 0)
         except Exception:   # noqa: BLE001
             return 0
+    top = max(f.get("tbr") or 0 for f in formats)
+    if top:                         # a playlist's variants say their bitrate
+        return max(formats, key=lambda f: (f.get("tbr") or 0, by_name(f)))
     return max(formats, key=lambda f: (by_name(f), size(f)))
 
 
@@ -1318,9 +1483,10 @@ def _format_selector(spec):
     return select
 
 
-def _download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None):
+def _download_video(url, save_dir, height, progress_hook, time_range=None, cookies_from_browser=None, name=None,
+                    namer=None):
     """Returns (info, merged_mkv_path_or_None, used_fallback_client_or_None)."""
-    outtmpl = _outtmpl(save_dir, url, name)
+    outtmpl = _outtmpl(save_dir)
     # The trailing "/bestvideo+bestaudio/best" is a last resort for a height
     # the video simply doesn't go down to: without it, asking for 360p on a
     # video whose smallest stream is 480p failed outright with "Requested
@@ -1338,7 +1504,10 @@ def _download_video(url, save_dir, height, progress_hook, time_range=None, cooki
         "format": _format_selector(fmt),
         "format_sort": VIDEO_FORMAT_SORT,
         "outtmpl": outtmpl,
-        "progress_hooks": [progress_hook],
+        "windowsfilenames": True,
+        "_awd_namer": namer,
+        "_awd_height": height,
+        "progress_hooks": [_space_guard(progress_hook, save_dir)],
         "merge_output_format": "mkv",  # always merge into mkv first: universally compatible
         **extras_ydl_opts(time_range),
     }

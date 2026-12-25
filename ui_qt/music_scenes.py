@@ -11,7 +11,7 @@ render(...) returns a QImage the size asked for; the full-screen player shows it
 import math
 import random
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
 GLYPHS = "0123456789@&%#$*+=?§"

@@ -116,10 +116,17 @@ def write_json(path, value):
         except OSError:
             logger.exception("Couldn't encrypt %s; saving it plain this time", path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):      # a full disk leaves half of one behind
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def covered_paths():

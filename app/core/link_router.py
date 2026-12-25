@@ -28,6 +28,7 @@ _VIDEO_EXT = (".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi", ".flv", ".m3u8", 
 _IG_RESERVED = {
     "p", "reel", "reels", "tv", "stories", "explore", "accounts", "direct", "about", "legal", "developer",
     "developers", "web", "api", "s", "challenge", "emails", "session", "privacy", "terms", "graphql", "static",
+    "share",
     "ar", "lite", "nametag", "topics", "locations", "directory", "press", "blog", "help", "oauth", "create",
 }
 _YT_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
@@ -123,6 +124,8 @@ def _instagram(segs):
     if not segs:
         return Route("video", VIDEO)
     first = segs[0].lower()
+    if first == "share" and len(segs) >= 2:     # the app's Share link: what it is shows once followed
+        return Route("ig_reel", VIDEO) if segs[1].lower() == "reel" else Route("ig_post", POST)
     if first in ("reel", "reels", "tv") and len(segs) >= 2:
         return Route("ig_reel", VIDEO)
     if first == "p" and len(segs) >= 2:

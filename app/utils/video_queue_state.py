@@ -11,7 +11,6 @@ thumbnail QPixmap, which is neither serialisable nor worth storing: the
 thumbnail URL is saved instead and the image is fetched again on restore, the
 same way it was fetched the first time.
 """
-import json
 import os
 
 from .. import config

@@ -126,6 +126,19 @@ def _remove_partials(job, finished_too=False):
             except OSError:
                 pass
 
+_CARDS_AT_ONCE = 60
+_RETRY_WAITS = (4, 20)          # seconds before each of the automatic retries
+_PASSING = re.compile(r"timed out|timeout|connection (?:reset|aborted|closed)|remote end closed|"
+                      r"http error (?:429|500|502|503|504)|too many requests|temporary failure|"
+                      r"didn't hand over|curl: \((?:18|28|52|55|56|92)\)|incomplete read|got error", re.I)
+
+
+def _passing(error):
+    """A failure that is likely gone a moment later (the network or the site, not the link)."""
+    text = str(error)
+    return bool(_PASSING.search(text)) and "no space left" not in text.lower()
+
+
 class _QueueCard(QFrame):
     """One stacked link, as a card with a thumbnail.
 
@@ -1532,20 +1545,27 @@ class VideoTab(QWidget):
         """One ready-to-start card per playlist entry, skipping any link that
         is already stacked. Returns how many were added."""
         existing = {st.payload["url"] for st in self._queue_strips}
-        added = 0
+        new = []
         for entry in entries:
-            if entry["url"] in existing:
-                continue
-            existing.add(entry["url"])
-            card = self._add_queue_strip(
-                self._blank_payload(entry["url"]),
-                index=None if index is None or index < 0 else index + added,
-                reveal=False)
-            card.resolve_from_listing(entry)
-            if entry.get("thumbnail_url"):
-                self._thumb_pool.submit(self._thumb_only_thread, card, entry["thumbnail_url"])
-            added += 1
-        return added
+            if entry["url"] not in existing:
+                existing.add(entry["url"])
+                new.append(entry)
+
+        def stack(start):
+            end = start + _CARDS_AT_ONCE
+            for offset, entry in enumerate(new[start:end], start=start):
+                card = self._add_queue_strip(
+                    self._blank_payload(entry["url"]),
+                    index=None if index is None or index < 0 else index + offset,
+                    reveal=False)
+                card.resolve_from_listing(entry)
+                if entry.get("thumbnail_url"):
+                    self._thumb_pool.submit(self._thumb_only_thread, card, entry["thumbnail_url"])
+            if end < len(new):
+                QTimer.singleShot(15, self, lambda: stack(end))
+
+        stack(0)
+        return len(new)
 
     def _report_playlist(self, title, added, total):
         name = f"“{title}”" if title else "the playlist"
@@ -2204,6 +2224,7 @@ class VideoTab(QWidget):
             return
         job["cancel"] = False
         job["finished"] = False
+        job.pop("retries", None)
         job["pause_event"].set()
         self.download_tab.reset_for_retry(job_id)
         fn, args = job["relaunch"]
@@ -2346,6 +2367,22 @@ class VideoTab(QWidget):
 
             self._download_done_sig.emit(job_id, warning, "video", final_path)
         except Exception as e:
+            job = self._jobs.get(job_id)
+            tried = job.get("retries", 0) if job else 0
+            if job and tried < len(_RETRY_WAITS) and not job["cancel"] and _passing(e):
+                # a dropped connection or a busy site: tried again by itself, so one of them
+                # doesn't leave a hole in a batch of hundreds
+                job["retries"] = tried + 1
+                logger.info("Download of %s failed (%s); trying again", url, str(e)[:200])
+                self._progress_sig.emit(job_id, 0, "The connection dropped -- trying again...")
+                until = time.monotonic() + _RETRY_WAITS[tried]
+                while time.monotonic() < until and not job["cancel"]:
+                    time.sleep(0.2)
+                    job["last_progress"] = time.monotonic()
+                if not job["cancel"]:
+                    self._run_download(job_id, url, save_dir, mode, height, container, bitrate, time_range,
+                                       hook, cookies, name)
+                return
             logger.exception("Download failed for %s", url)
             self._download_error_sig.emit(job_id, str(e))
 

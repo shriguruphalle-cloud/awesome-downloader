@@ -23,7 +23,7 @@ from ..logging_setup import get_logger
 logger = get_logger("safe_browsing")
 
 LISTS = [
-    ("malware", "URLhaus (abuse.ch)", "https://urlhaus.abuse.ch/downloads/hostfile/"),
+    ("malware", "The Block List Project", "https://blocklistproject.github.io/Lists/alt-version/malware-nl.txt"),
     ("phishing", "The Block List Project", "https://blocklistproject.github.io/Lists/alt-version/phishing-nl.txt"),
     ("scam", "The Block List Project", "https://blocklistproject.github.io/Lists/alt-version/scam-nl.txt"),
 ]

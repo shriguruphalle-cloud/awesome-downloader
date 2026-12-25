@@ -39,7 +39,7 @@ def fake_run(opts, url):
     calls.append(dict(opts))
     if opts.get("download_ranges"):
         raise yt_dlp.utils.DownloadError("ERROR: ffmpeg exited with code 3436169992")
-    dest = opts["outtmpl"].replace("%(title)s", "Test Video").replace("%(ext)s", "mkv")
+    dest = opts["outtmpl"].replace("%(awd_name,title).150B", "Test Video").replace("%(ext)s", "mkv")
     shutil.copyfile(source, dest)
     return {"title": "Test Video", "requested_downloads": [{"filepath": dest}]}, None
 

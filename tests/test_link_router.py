@@ -138,10 +138,10 @@ check([e["title"] for e in got] == ["Ep 1", "Ep 2"], "a Podcasts tab didn't give
 print("a channel's Podcasts tab gives the episodes")
 
 # ---- a video queued by its file is named after its post ----------------------
-import os  # noqa: E402
-t = downloader._outtmpl("C:/d", "https://scontent-x.cdninstagram.com/o1/v/t2/123_n.mp4?x=1", "Sunrise: day 1")
-check(os.path.basename(t).startswith("Sunrise") and t.endswith(".%(ext)s"), "direct file name: %r" % t)
-check(downloader._outtmpl("C:/d", "https://youtube.com/watch?v=x", "T").endswith("%(title)s.%(ext)s"),
+t = downloader._file_title({"title": "123_n"}, "https://scontent-x.cdninstagram.com/o1/v/t2/123_n.mp4?x=1",
+                           "Sunrise: day 1")
+check(t.startswith("Sunrise"), "direct file name: %r" % t)
+check(downloader._file_title({"title": "Its own"}, "https://youtube.com/watch?v=x", "T") == "Its own",
       "a page link stopped being named by its own title")
 print("a video queued by its file is named after its post")
 # ---- a carousel: each video slide queued as its own file, named apart --------

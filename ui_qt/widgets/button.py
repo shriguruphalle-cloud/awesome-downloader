@@ -15,7 +15,7 @@ the stylesheet's padding and font still size it, so layouts don't move.
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QPushButton
 
 from .. import cinema, motion, theme
@@ -102,7 +102,6 @@ class Button(QPushButton):
         return "plain"
 
     def _radius(self, r):
-        name = self.objectName()
         return min(8.0, r.height() / 2)
 
     def paintEvent(self, event):

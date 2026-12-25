@@ -2,7 +2,6 @@
 separate from download_history.py, which tracks completed *downloads*, not
 pages browsed. Same load/save shape as that module on purpose.
 """
-import json
 import os
 import time
 

@@ -19,6 +19,7 @@ Browser tab is first shown (or a download asks for its sign-in cookies).
 """
 import ctypes
 import os
+import shutil
 import threading
 import re
 import time
@@ -477,6 +478,7 @@ class BrowserTab(QWidget):
     # "Show" on a download toast.
     show_downloads_requested = Signal()
     _video_fixed = Signal(str)             # a downloaded video whose broken timing was put right
+    _stream_picked = Signal(str, str, object)      # (page, title, (stream, referer))
 
     SLEEP_AFTER_S = 10 * 60
     TOOLBAR_H = 48
@@ -1534,8 +1536,18 @@ class BrowserTab(QWidget):
                 self._retry_uris.discard(uri)
                 dl._auto_retried = True
             self._downloads.append(dl)
-            show_toast(self.pages, "Downloading %s" % os.path.basename(path), action="Show",
-                       on_action=self.show_downloads_requested.emit)
+            message, kind = "Downloading %s" % os.path.basename(path), None
+            try:
+                total = int(args.DownloadOperation.TotalBytesToReceive or 0)
+                free = shutil.disk_usage(self.download_dir).free
+                if total and total > free:
+                    message = ("Not enough space: this file is %.1f GB and the drive has %.1f GB free."
+                               % (total / 1e9, free / 1e9))
+                    kind = "error"
+            except Exception:   # noqa: BLE001 -- the size isn't known yet
+                pass
+            show_toast(self.pages, message, action="Show", on_action=self.show_downloads_requested.emit,
+                       **({"kind": kind, "ms": 10000} if kind else {}))
         except Exception:   # noqa: BLE001 -- the engine's own download UI takes over
             logger.exception("Couldn't take over a download")
 
@@ -1580,32 +1592,44 @@ class BrowserTab(QWidget):
             if len(streams) > 40:
                 del streams[0]
 
-    @staticmethod
-    def _best_stream(streams):
-        """The stream to download from what the page loaded: a playlist (HLS, DASH) over a single file -- its
-        master, which lists every quality, over one quality's own -- and the latest of a kind."""
-        def rank(item):
-            low = item[0].lower().split("?")[0]
-            if low.endswith(".m3u8") or "m3u8" in low:
-                return 3 if ("master" in low or "index" in low or "playlist" in low) else 2
-            if low.endswith(".mpd"):
-                return 2
-            return 1
-        return max(enumerate(streams), key=lambda e: (rank(e[1]), e[0]))[1]
+    def _send_stream(self, page_url, title, picked):
+        """A stream the page played, to the Video tab's queue."""
+        if not picked:
+            self.open_in_video_tab.emit(page_url)
+            return
+        from app.core import downloader
+        uri, referer = picked
+        downloader.remember_referer(uri, referer or page_url)
+        self.media_found.emit(title, [{"url": uri, "title": title, "duration": 0, "uploader": "",
+                                       "thumbnail_url": None}])
 
     def _send_current_to_video_tab(self):
         tab = self._current()
         if tab is None or tab.on_home or not tab.url.startswith(("http://", "https://")):
             return
-        streams = getattr(tab, "streams", None) or []
-        if streams:
-            # what the page's player itself loaded: works where no downloader can read the page
-            from app.core import downloader
-            uri, referer = self._best_stream(streams)
-            downloader.remember_referer(uri, referer or tab.url)
+        from app.core import downloader, page_media
+        page_url = tab.url
+        streams = list(getattr(tab, "streams", None) or [])
+        host = urllib.parse.urlparse(page_url).hostname or ""
+        reddit = host == "reddit.com" or host.endswith(".reddit.com")
+        if streams and not reddit:
             title = (tab.title or "Video").strip()[:150]
-            self.media_found.emit(title, [{"url": uri, "title": title, "duration": 0, "uploader": "",
-                                           "thumbnail_url": None}])
+            if page_media.has_own_extractor(page_url):
+                # A site the downloader knows: its page gives every quality, with the sound. What the player
+                # fetched is often one low quality, or a picture-only piece -- kept only as the second choice.
+                def remember():
+                    picked = page_media.pick_stream(streams)
+                    if picked:
+                        downloader.remember_fallback(page_url, picked[0], picked[1] or page_url)
+                threading.Thread(target=remember, daemon=True).start()
+                self.open_in_video_tab.emit(page_url)
+            elif len(streams) == 1:
+                self._send_stream(page_url, title, streams[0])
+            else:
+                # reading the playlists takes a moment: off the screen's thread
+                threading.Thread(target=lambda: self._stream_picked.emit(
+                    page_url, title, page_media.pick_stream(streams)), daemon=True).start()
+                show_toast(self.pages, "Finding the best quality...")
             return
         host = urllib.parse.urlparse(tab.url).hostname or ""
         if (host == "reddit.com" or host.endswith(".reddit.com")) and tab.view is not None and                 hasattr(tab.view, "evaluate"):

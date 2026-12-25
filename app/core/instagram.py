@@ -35,7 +35,7 @@ APP_API = "https://i.instagram.com/api/v1"
 APP_UA = ("Instagram 275.0.0.27.98 Android (33/13; 420dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; "
           "en_US; 458229237)")
 APP_ANDROID_ID = "567067343352427"
-POST_LIMIT = 300
+POST_LIMIT = 1000
 PAGE_SIZE = 33
 PAGE_PAUSE_S = 1.2
 
@@ -68,6 +68,25 @@ def _permalink(code, reel):
     return "https://www.instagram.com/%s/%s/" % ("reel" if reel else "p", code)
 
 
+def resolve_share(url):
+    """The post behind an instagram.com/share/... link (what the app's Share button copies), which names
+    neither the post nor its account. Any other link is returned as it is."""
+    parts = urllib.parse.urlparse(url or "")
+    host = (parts.hostname or "").lower()
+    segs = [s for s in parts.path.split("/") if s]
+    if not (host == "instagram.com" or host.endswith(".instagram.com")) or segs[:1] != ["share"]:
+        return url
+    try:
+        from curl_cffi import requests as creq
+        resp = creq.get(url, impersonate="chrome", timeout=15)
+        for found in (str(resp.url), *re.findall(r'property="og:url"\s+content="([^"]+)"', resp.text)):
+            if shortcode(found):
+                return found.split("?")[0]
+    except Exception:   # noqa: BLE001 -- yt-dlp says what's wrong with it
+        logger.info("Couldn't follow the share link", exc_info=True)
+    return url
+
+
 # ------------------------------------------------------------------ parsing
 def media_from_feed_item(item, username="", direct=False):
     """One post from the v1 feed API -> (videos, images).
@@ -98,7 +117,12 @@ def media_from_feed_item(item, username="", direct=False):
                 images.append({"title": slide_title, "url": thumb, "is_video": False})
     elif kind == 2:                                 # one video or reel
         # signed out, yt-dlp can't open a post's page -- its file is queued directly
-        file_url = _best(item.get("video_versions")) if direct else None
+        best = _best(item.get("video_versions"))
+        file_url = best if direct else None
+        if code and best and not direct:
+            # if reading the post's page is refused partway through an account, its file still downloads
+            from . import downloader
+            downloader.remember_fallback(_permalink(code, reel), best, "https://www.instagram.com/")
         if file_url or code:
             videos.append({"url": file_url or _permalink(code, reel), "title": title,
                            "duration": int(item.get("video_duration") or 0), "uploader": username,
@@ -219,7 +243,8 @@ def _profile_from_page(username):
         if "isPrivate\":true" in html or '"is_private":true' in html:
             raise InstagramError("%s is a private account. Sign in to Instagram in the Browser tab with an account "
                                  "that follows it to download it." % username)
-        raise InstagramError("There's no Instagram account called %s." % username)
+        raise InstagramError("Instagram didn't show the account %s to a signed-out visitor. Check the name, or "
+                             "sign in to Instagram in the Browser tab and try again." % username)
     title = username
     og = re.search(r'<meta property="og:title" content="([^"]+)"', html)
     if og:
