@@ -78,6 +78,7 @@ class AnimatedProgressBar(QProgressBar):
         self._complete_color = QColor(complete_color)
         self._complete = False
         self._animating = False
+        self._error = None
         self._phase = 0.0
         # What's drawn eases toward value(): a jump from 12% to 40% slides
         # rather than snapping, so a bar reads as motion, not as a counter.
@@ -116,6 +117,13 @@ class AnimatedProgressBar(QProgressBar):
         self._track = QColor(track_color)
         self._fill = QColor(fill_color)
         self._complete_color = QColor(complete_color)
+        self.update()
+
+    def set_error(self, color):
+        """The whole bar in `color`, still: something is wrong. None to clear it."""
+        self._error = QColor(color) if color else None
+        if self._error is not None:
+            self.set_animating(False)
         self.update()
 
     def set_complete(self, complete):
@@ -163,7 +171,7 @@ class AnimatedProgressBar(QProgressBar):
 
         fill = QRectF(rect)
         fill.setWidth(max(rect.height(), rect.width() * ratio))
-        base = self._complete_color if self._complete else self._fill
+        base = self._error or (self._complete_color if self._complete else self._fill)
 
         # The beam: deeper where it started, brightest at the tip.
         beam = QLinearGradient(fill.topLeft(), fill.topRight())
@@ -205,7 +213,7 @@ class AnimatedProgressBar(QProgressBar):
             painter.drawRect(fill)
         painter.setClipping(False)
 
-        if not self._complete and ratio < 1.0:
+        if not self._complete and not self._error and ratio < 1.0:
             # The tip light: a small flare at the leading edge, flattened by
             # the bar's own height into a streak -- the backdrop's anamorphic
             # light, in miniature.

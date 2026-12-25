@@ -57,13 +57,18 @@ class TorrentManager:
         params.storage_mode = lt.storage_mode_t.storage_mode_sparse
         return self.session.add_torrent(params)
 
-    def add_torrent_file(self, torrent_path, save_path, priorities=None):
+    def add_torrent_file(self, torrent_path, save_path, priorities=None, hold_if_missing=False):
         info = lt.torrent_info(torrent_path)
         params = {
             "ti": info,
             "save_path": save_path,
             "storage_mode": lt.storage_mode_t.storage_mode_sparse,
         }
+        if hold_if_missing:
+            wanted = self._wanted(info, priorities)
+            if wanted and len(self._absent(info, save_path, wanted, len(wanted))) == len(wanted):
+                params["flags"] = (lt.torrent_flags.default_flags | lt.torrent_flags.paused) \
+                    & ~lt.torrent_flags.auto_managed
         handle = self.session.add_torrent(params)
         if priorities is not None:
             handle.prioritize_files(priorities)
@@ -73,9 +78,9 @@ class TorrentManager:
         """Re-adds a torrent from its saved fast-resume data: no re-check, no
         metadata lookup. None when there is no usable data for `key`.
 
-        hold_if_missing: for a torrent that had finished. If its files aren't
-        where it left them any more (moved or deleted), it comes back paused
-        instead of starting over -- libtorrent would otherwise find them gone
+        hold_if_missing: for a torrent that had downloaded something. If what
+        it wrote isn't where it left it any more (moved or deleted), it comes
+        back paused instead of starting over -- libtorrent would otherwise find them gone
         and download the whole thing again."""
         if not key:
             return None
@@ -90,8 +95,7 @@ class TorrentManager:
             return None
         if save_path:
             params.save_path = save_path
-        if hold_if_missing and params.ti is not None and self.missing_files(
-                params.ti, params.save_path, list(params.file_priorities or [])):
+        if hold_if_missing and params.ti is not None and self._lost_at_rest(params):
             params.flags = (params.flags | lt.torrent_flags.paused) & ~lt.torrent_flags.auto_managed
         try:
             return self.session.add_torrent(params)
@@ -100,36 +104,83 @@ class TorrentManager:
             return None
 
     @staticmethod
-    def missing_files(ti, save_path, priorities=None, limit=200):
+    def _wanted(ti, priorities=None):
+        """The indices of the files the torrent is meant to write."""
+        files = ti.files()
+        out = []
+        for i in range(files.num_files()):
+            if priorities and i < len(priorities) and int(priorities[i]) == 0:
+                continue
+            try:
+                if files.file_flags(i) & lt.file_storage.flag_pad_file:
+                    continue
+            except Exception:   # noqa: BLE001 -- older bindings: no pad files to skip
+                pass
+            if files.file_size(i):
+                out.append(i)
+        return out
+
+    @staticmethod
+    def _absent(ti, save_path, indices, limit=200):
+        files = ti.files()
+        out = []
+        for i in indices:
+            if not os.path.exists(os.path.join(save_path, files.file_path(i))):
+                out.append(files.file_path(i))
+                if len(out) >= limit:
+                    break
+        return out
+
+    @classmethod
+    def missing_files(cls, ti, save_path, priorities=None, limit=200):
         """The wanted files of `ti` that aren't under `save_path` (the first
         `limit` of them, which is plenty to tell)."""
-        missing = []
         try:
-            files = ti.files()
-            for i in range(files.num_files()):
-                if priorities and i < len(priorities) and int(priorities[i]) == 0:
-                    continue
-                try:
-                    if files.file_flags(i) & lt.file_storage.flag_pad_file:
-                        continue
-                except Exception:   # noqa: BLE001 -- older bindings: no pad files to skip
-                    pass
-                if files.file_size(i) and not os.path.exists(os.path.join(save_path, files.file_path(i))):
-                    missing.append(files.file_path(i))
-                    if len(missing) >= limit:
-                        break
+            return cls._absent(ti, save_path, cls._wanted(ti, priorities), limit)
         except Exception:   # noqa: BLE001
             logger.exception("Couldn't list a torrent's files")
-        return missing
+            return []
+
+    def _lost_at_rest(self, params):
+        """What a saved torrent had written that is no longer there."""
+        try:
+            ti = params.ti
+            wanted = self._wanted(ti, list(params.file_priorities or []))
+            have = list(params.have_pieces or [])
+            if not any(have):       # nothing says what it had: only a torrent with none of its files left
+                absent = self._absent(ti, params.save_path, wanted, len(wanted))
+                return absent if len(absent) == len(wanted) else []
+            files, piece = ti.files(), ti.piece_length()
+            written = [i for i in wanted
+                       if any(have[files.file_offset(i) // piece:
+                                   (files.file_offset(i) + files.file_size(i) - 1) // piece + 1])]
+            return self._absent(ti, params.save_path, written)
+        except Exception:   # noqa: BLE001
+            logger.exception("Couldn't check a saved torrent's files")
+            return []
 
     def files_missing(self, handle, save_path):
+        """The files this torrent has written to that aren't under `save_path`."""
         try:
             ti = handle.torrent_file()
             if ti is None:
                 return []
-            return self.missing_files(ti, save_path, list(handle.get_file_priorities()))
+            done = handle.file_progress()
+            wanted = self._wanted(ti, list(handle.get_file_priorities()))
+            return self._absent(ti, save_path, [i for i in wanted if i < len(done) and done[i] > 0])
         except Exception:   # noqa: BLE001
             return []
+
+    def all_missing(self, handle, save_path):
+        """True when not one of the torrent's wanted files is under `save_path`."""
+        try:
+            ti = handle.torrent_file()
+            if ti is None:
+                return False
+            wanted = self._wanted(ti, list(handle.get_file_priorities()))
+            return bool(wanted) and len(self._absent(ti, save_path, wanted, len(wanted))) == len(wanted)
+        except Exception:   # noqa: BLE001
+            return False
 
     def hold(self, handle):
         """Stopped where it is, and kept stopped: a finished torrent whose

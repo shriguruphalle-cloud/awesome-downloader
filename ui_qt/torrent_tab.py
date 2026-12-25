@@ -551,15 +551,15 @@ class TorrentTab(QWidget):
                 uri_or_path = entry.get("uri_or_path")
                 # Its fast-resume data first: back exactly as it was, with no
                 # re-check of the files and no hunt for the magnet's metadata.
-                done_before = bool(entry.get("done") or float(entry.get("progress") or 0.0) >= 1.0)
+                had_data = bool(entry.get("done") or float(entry.get("progress") or 0.0) > 0.0)
                 handle = self.manager.add_from_resume(entry.get("info_hash"), save_dir,
-                                                      hold_if_missing=done_before)
+                                                      hold_if_missing=had_data)
                 if handle is not None:
                     pass
                 elif kind == "magnet":
                     handle = self.manager.add_magnet(uri_or_path, save_dir)
                 elif kind == "file" and os.path.exists(uri_or_path):
-                    handle = self.manager.add_torrent_file(uri_or_path, save_dir)
+                    handle = self.manager.add_torrent_file(uri_or_path, save_dir, hold_if_missing=had_data)
                 else:
                     logger.warning("Skipping resume, source unavailable: %s", entry)
                     continue
@@ -742,6 +742,10 @@ class TorrentTab(QWidget):
             # start the download over. Only "Download again" does that.
             "done": bool(saved.get("done") or initial_progress >= 1.0),
             "moved": False,
+            # it had written something before this launch: with none of its files left, they were taken away
+            "had_data": initial_progress > 0,
+            "grace": 0,             # polls not to look, while libtorrent re-reads the disk on request
+            "gone_once": False,
             "was_complete": None,
             # saved_progress is the floor shown while libtorrent re-hashes on
             # resume; last_progress is what gets written back to torrents.json.
@@ -909,34 +913,59 @@ class TorrentTab(QWidget):
         self.save_state()
 
     # ------------------------------------------------------------- Polling ---
-    # ---- a finished torrent whose files were moved or deleted ----
+    # ---- a torrent whose files were moved or deleted ----
     def _watch_moved(self, info, status):
-        """True while the row is held for missing files (the poll leaves it alone then). A torrent that finished
-        once is looked at every few seconds; when its files are gone it's stopped before it can fetch them again."""
+        """True while the row is held for missing files (the poll leaves it alone then). A torrent that has
+        written anything is looked at as it runs; when what it wrote is gone it's stopped, with an error, before
+        it can fetch it all again."""
         if info.get("moved"):
             self._show_moved(info)
             return True
-        if not info.get("done") or info.get("again") or not status.has_metadata:
+        if info["grace"] > 0:
+            info["grace"] -= 1
             return False
-        if "checking" not in str(status.state).lower() and status.progress >= 1.0 and self._polls % 5:
+        if not status.has_metadata:
+            return False
+        checking = "checking" in str(status.state).lower()
+        if info.get("done") and not checking and status.progress >= 1.0 and self._polls % 5:
             return False        # seeding happily: checked every fifth poll, not every one
-        if not self.manager.files_missing(info["handle"], info["save_path"]):
+        handle, folder = info["handle"], info["save_path"]
+        gone = bool(self.manager.files_missing(handle, folder))
+        if not gone and info["had_data"] and status.total_wanted_done == 0:
+            gone = self.manager.all_missing(handle, folder)
+        if not gone:
+            info["gone_once"] = False
             return False
-        self.manager.hold(info["handle"])
+        if not info.get("done") and not status.paused and not info["gone_once"]:
+            info["gone_once"] = True        # still downloading: seen twice, so a file being made isn't taken for lost
+            return False
+        self.manager.hold(handle)
         info["moved"] = True
-        logger.info("Holding %s: its files aren't in %s any more", info["name_label"].text(), info["save_path"])
+        logger.info("Holding %s: its files aren't in %s any more", info["name_label"].text(), folder)
         self._show_moved(info)
         return True
 
     def _show_moved(self, info):
-        info["status_label"].setText("Moved or deleted")
-        info["status_label"].setToolTip("Its files aren't in %s any more, so it isn't sharing them. It won't "
-                                        "download again unless you ask it to." % info["save_path"])
+        danger = theme.tokens(self._dark_mode())["danger"]
+        info["status_label"].setText("Error: files moved or deleted")
+        info["status_label"].setStyleSheet("color: %s; font-weight: 600;" % danger)
+        info["status_label"].setToolTip("Its files aren't in %s any more. It has stopped, and won't download again "
+                                        "unless you ask it to." % info["save_path"])
         info["pause_btn"].setText("Download again")
         info["pct_label"].setText("—")
-        info["progress_bar"].set_animating(False)
+        info["progress_bar"].set_error(danger)
+        info["progress_bar"].setValue(100)
         info["play_btn"].setVisible(False)
         info["was_complete"] = None
+
+    def _clear_moved(self, info):
+        info["moved"] = False
+        info["gone_once"] = False
+        info["had_data"] = False
+        info["grace"] = 5
+        info["status_label"].setStyleSheet("")
+        info["status_label"].setToolTip("")
+        info["progress_bar"].set_error(None)
 
     def _download_again(self, row_id):
         info = self.rows.get(row_id)
@@ -949,9 +978,9 @@ class TorrentTab(QWidget):
             % (info["name_label"].text(), info["save_path"]))
         if answer != QMessageBox.StandardButton.Yes:
             return
-        info["moved"] = False
-        info["again"] = True        # asked for: missing files don't hold it this time
-        info["status_label"].setToolTip("")
+        self._clear_moved(info)
+        info["done"] = False
+        info["saved_progress"] = 0.0
         self.manager.download_again(info["handle"])
         self._poll()
 
@@ -972,8 +1001,7 @@ class TorrentTab(QWidget):
                                     "Its files aren't in that folder. Choose the folder you moved them to.")
             return
         info["save_path"] = here
-        info["moved"] = False
-        info["status_label"].setToolTip("")
+        self._clear_moved(info)
         self.manager.relocate(handle, here)
         self.save_state()
         self._poll()
