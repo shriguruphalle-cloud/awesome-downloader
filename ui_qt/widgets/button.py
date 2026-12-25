@@ -15,7 +15,7 @@ the stylesheet's padding and font still size it, so layouts don't move.
 import time
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QPushButton
 
 from .. import cinema, motion, theme
@@ -102,7 +102,33 @@ class Button(QPushButton):
         return "plain"
 
     def _radius(self, r):
-        return min(8.0, r.height() / 2)
+        return min(11.0, r.height() / 2)
+
+    def _lit(self, p, r, rad, strength):
+        """The light along the top edge of a raised pane."""
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0.0, QColor(255, 255, 255, int(strength)))
+        g.setColorAt(0.45, QColor(255, 255, 255, 0))
+        g.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setPen(QPen(QBrush(g), 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        inner = r.adjusted(1.0, 1.0, -1.0, -1.0)
+        p.drawRoundedRect(inner, max(0.0, rad - 1.0), max(0.0, rad - 1.0))
+
+    def _sweep(self, p, r, rad):
+        """The band of light that crosses the primary button as the pointer arrives."""
+        if self._sheen_started is None:
+            return
+        at = min(1.0, (time.monotonic() - self._sheen_started) * 1000 / self.SHEEN_MS)
+        width = max(36.0, r.width() * 0.45)
+        x = r.left() - width + (r.width() + width) * at
+        g = QLinearGradient(QPointF(x, r.top()), QPointF(x + width, r.bottom()))
+        g.setColorAt(0.0, QColor(255, 255, 255, 0))
+        g.setColorAt(0.5, QColor(255, 255, 255, 72))
+        g.setColorAt(1.0, QColor(255, 255, 255, 0))
+        clip = QPainterPath()
+        clip.addRoundedRect(r, rad, rad)
+        p.fillPath(clip, QBrush(g))
 
     def paintEvent(self, event):
         dark = cinema.is_dark(self)
@@ -119,17 +145,25 @@ class Button(QPushButton):
         # Busy reads as working, not as unavailable, even while it's
         # disabled to stop a second click.
         enabled = self.isEnabled() or self._busy
-        if down:
-            r.translate(0, 0.6 * down)
+        if down and not motion.reduced():
+            k = 1.1 * down              # pressed: it gives a little, all round
+            r.adjust(k, k * 0.6, -k, -k * 0.6)
+            rad = self._radius(r)
 
         if variant == "accent" and enabled:
             fg = QColor(t["accent_text"])
             # flat and solid, as Apple's prominent buttons: a touch lighter under the pointer, darker pressed
             fill = _mix(QColor(t["accent"]), QColor(t["accent_hover"]), h)
             fill = _mix(fill, QColor(t["accent_pressed"]), down)
+            if h > 0.01:                 # a soft bloom of its own colour round it
+                p.setPen(QPen(_alpha(QColor(t["accent"]), 0.35 * h * (1 - down)), 2.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r.adjusted(-0.6, -0.6, 0.6, 0.6), rad + 0.6, rad + 0.6)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(fill)
             p.drawRoundedRect(r, rad, rad)
+            self._lit(p, r, rad, 70 * (1 - down))
+            self._sweep(p, r, rad)
         elif variant in ("pill", "danger", "success"):
             line = QColor({"pill": t["accent"], "danger": t["danger"], "success": t["success"]}[variant])
             if not enabled:
@@ -153,6 +187,7 @@ class Button(QPushButton):
                 p.setPen(QPen(border, 1))
                 p.setBrush(fill)
                 p.drawRoundedRect(r, rad, rad)
+                self._lit(p, r, rad, (34 if dark else 150) * (1 - down) + 30 * h)
                 fg = qcolor(t["text"])
             else:
                 p.setPen(QPen(qcolor(t["divider"]), 1))

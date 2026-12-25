@@ -42,6 +42,9 @@ painting a plain opaque fill in MainWindow._TranslucentSurface.paintEvent
 instead, not another reactive patch on top of the live blur.
 """
 import ctypes
+from ctypes import wintypes
+
+from app.logging_setup import get_logger
 import sys
 
 IS_WINDOWS = sys.platform == "win32"
@@ -134,6 +137,42 @@ def remove_frosted_glass(window):
         _apply_dwm_rounded_corners(handle, _should_round(window))
     except Exception:
         pass
+
+
+logger = get_logger("mica")
+
+
+class _BlurBehind(ctypes.Structure):
+    _fields_ = [("dwFlags", wintypes.DWORD), ("fEnable", wintypes.BOOL), ("hRgnBlur", wintypes.HRGN),
+                ("fTransitionOnMaximized", wintypes.BOOL)]
+
+
+class _Margins(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_int), ("right", ctypes.c_int), ("top", ctypes.c_int), ("bottom", ctypes.c_int)]
+
+
+def set_see_through(window, on):
+    """Lets the window's transparent pixels show what is behind it, for corners the app cuts itself.
+
+    With the frame extended over the whole window (as the frameless library leaves it) Windows fills those
+    pixels with its own white frame. Per-pixel blending on, and the frame kept only 1 px (enough for the
+    shadow), shows the desktop."""
+    if not IS_WINDOWS or window is None:
+        return
+    try:
+        hwnd = wintypes.HWND(int(window.winId()))
+        dwm = ctypes.windll.dwmapi
+        gdi = ctypes.windll.gdi32
+        gdi.CreateRectRgn.restype = wintypes.HRGN
+        region = gdi.CreateRectRgn(0, 0, -1, -1)        # blur nothing: only the blending is wanted
+        blur = _BlurBehind(1 | 2, bool(on), region, False)
+        dwm.DwmEnableBlurBehindWindow(hwnd, ctypes.byref(blur))
+        gdi.DeleteObject(wintypes.HRGN(region))
+        edge = 1 if on else -1
+        margins = _Margins(edge, edge, edge, edge)
+        dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+    except Exception:   # noqa: BLE001 -- square-looking corners, nothing worse
+        logger.exception("Couldn't change the window's transparency")
 
 
 def set_rounded_corners(window, rounded):

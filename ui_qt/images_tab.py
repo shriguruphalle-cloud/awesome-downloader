@@ -273,8 +273,6 @@ class _SelectCard(QWidget):
         self.update()
 
     def paintEvent(self, event):
-        dark = cinema.is_dark(self)
-        t = theme.tokens(dark)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)

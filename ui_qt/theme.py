@@ -33,7 +33,9 @@ from . import palettes
 # and bundling the file is what makes the type consistent on every machine.
 _FONTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 _INTER_PATH = os.path.join(_FONTS_DIR, "InterVariable.ttf")
-FONT_STACK = '"Inter", "SF Pro Display", "Segoe UI Variable", "Segoe UI", sans-serif'
+FONT_STACK = '"Segoe UI Variable Text", "Segoe UI Variable", "Inter", "Segoe UI", sans-serif'
+# NORA's voice for section titles and the main button: an italic serif
+SERIF_STACK = '"Georgia", "Times New Roman", serif'
 
 # Quantities, codes and timecodes are set in mono so they align in columns.
 # Cascadia Mono ships with Windows 11 and Consolas with every Windows since
@@ -280,12 +282,12 @@ QLabel#muted {{
 QLabel#faint {{
     color: {t['text_faint']};
 }}
-/* Section labels: small caps, widely tracked -- a title card, not a heading. */
+/* Section titles, as NORA sets them: an italic serif. */
 QLabel#sectionLabel {{
-    color: {t['eyebrow']};
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 1.9px;
+    color: {t['text']};
+    font-family: {SERIF_STACK};
+    font-style: italic;
+    font-size: 15px;
 }}
 QLabel#heading {{
     font-size: 17px;
@@ -393,7 +395,10 @@ QPushButton#accent {{
     border: 1px solid {t['accent']};
     border-top-color: {t['accent_top']};
     color: {t['accent_text']};
-    font-weight: 600;
+    font-family: {SERIF_STACK};
+    font-style: italic;
+    font-size: 14px;
+    font-weight: 700;
 }}
 QPushButton#accent:hover {{
     background: {t['accent_hover']};
@@ -559,7 +564,7 @@ QRadioButton:disabled, QCheckBox:disabled {{
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
     background: {t['field_bg']};
     border: 1px solid {t['field_border']};
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 7px 12px;
     color: {t['text']};
     selection-background-color: {t['selection']};
@@ -702,12 +707,12 @@ QHeaderView::section {{
 QMenu {{
     background: {t['card_bg_solid']};
     border: 1px solid {t['card_border']};
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 5px;
 }}
 QMenu::item {{
     padding: 7px 22px 7px 12px;
-    border-radius: 6px;
+    border-radius: 8px;
     color: {t['text']};
 }}
 QMenu::item:selected {{

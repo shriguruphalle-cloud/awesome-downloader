@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from .. import cinema, theme
+from .. import cinema, nora_icons, theme
 from .card import centered_column
 
 
@@ -53,7 +53,10 @@ class _Glyph(QWidget):
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        getattr(self, "_draw_" + self._kind, self._draw_download)(p, c, s * 0.17)
+        r = s * 0.20
+        if not nora_icons.draw(p, {"torrent": "magnet"}.get(self._kind, self._kind),
+                               QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), ink):
+            getattr(self, "_draw_" + self._kind, self._draw_download)(p, c, s * 0.17)
         p.end()
 
     @staticmethod

@@ -15,8 +15,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QFont, QFontMetricsF, QIcon, QKeySequence, QLinearGradient, QPainter,
-    QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QShortcut,
-)
+    QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QShortcut, QRegion)
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTabWidget,
     QVBoxLayout, QWidget,
@@ -28,7 +27,7 @@ from app import config
 from app.logging_setup import get_logger
 from app.utils import settings as settings_store
 
-from . import cinema, motion, palettes, theme
+from . import cinema, motion, nora_icons, palettes, theme
 from .widgets import progress as progress_widgets
 from .widgets.wordmark import Wordmark
 from .dialogs.about_dialog import show_about
@@ -71,12 +70,12 @@ class BackdropSurface(QWidget):
     # backdrop made of soft light, and it keeps a live drag-resize smooth.
     _RERENDER_MS = 110
 
-    # A floating window's corner radius -- Windows' own. Windows 11 rounds a
-    # window by 8 px and won't go further. 2.5's first build cut 12 px corners
-    # into the backdrop itself, which left a sliver between its curve and
-    # Windows' where the desktop showed through ("weird white corners" on a
-    # light wallpaper); the rounding is left to Windows now.
-    CORNER_RADIUS = 8.0
+    # A floating window's corner radius. Windows' own rounding stops at 8 px,
+    # so the app cuts its own curve (_CornerCut) with Windows' rounding off --
+    # one curve only: two together left a sliver between them. The Browser tab
+    # keeps Windows' 8 px, its web page being a window Qt can't cut into.
+    CORNER_RADIUS = 16.0
+    SYSTEM_RADIUS = 8.0
 
     def __init__(self, parent=None, mode=cinema.CINEMATIC, dark=True):
         super().__init__(parent)
@@ -313,7 +312,48 @@ class BackdropSurface(QWidget):
             return 0.0      # snapped to screen edges: square, as Windows does it
         if self._mode == cinema.DESKTOP:
             return 0.0      # DWM's own acrylic frame keeps its own corners
+        if getattr(window, "_native_page", None) is not None and window._native_page():
+            return self.SYSTEM_RADIUS
         return self.CORNER_RADIUS
+
+
+class _CornerCut(QWidget):
+    """The window's rounded corners: lies over everything Qt paints, makes what
+    is outside the curve see-through and runs a hairline of light along it."""
+
+    def __init__(self, parent, radius):
+        super().__init__(parent)
+        self.radius = radius
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.hide()
+
+    def fit(self):
+        self.setGeometry(self.parentWidget().rect())
+        side = int(math.ceil(self.radius)) + 2
+        w, h = self.width(), self.height()
+        # only the rim and the four corners: the rest of the window never repaints for this
+        region = QRegion(self.rect()) - QRegion(self.rect().adjusted(2, 2, -2, -2))
+        for x in (0, w - side):
+            for y in (0, h - side):
+                region += QRegion(x, y, side, side)
+        self.setMask(region)
+        self.raise_()
+
+    def paintEvent(self, event):
+        r = QRectF(self.rect())
+        curve = QPainterPath()
+        curve.addRoundedRect(r, self.radius, self.radius)
+        outside = QPainterPath()
+        outside.addRect(r)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+        p.fillPath(outside - curve, QColor(0, 0, 0, 255))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        p.setPen(QPen(QColor(255, 255, 255, 46), 1.0))
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), self.radius - 0.5, self.radius - 0.5)
+        p.end()
 
 
 class _Snapshot(QWidget):
@@ -429,153 +469,19 @@ class _DragRow(QWidget):
 
 
 def _updates_glyph_icon(color, size=16):
-    """A refresh loop: a three-quarter arc closed by a solid arrowhead.
-
-    It was a downward arrow into a tray first, which is the universal
-    download glyph -- and in a downloader that is the one thing it must not
-    look like. "Check for updates" is a check, not a fetch.
-
-    The arrowhead is a filled triangle rather than two stroked lines: at
-    16px a stroked chevron on the end of a 1.6px arc merges into the arc and
-    reads as a blob, which is exactly how the first attempt rendered.
-    """
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(color))
-    pen.setWidthF(1.5)
-    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-
-    inset = size * 0.20
-    box = QRectF(inset, inset, size - 2 * inset, size - 2 * inset)
-    # Open at the top, where the arrowhead sits. Qt angles: sixteenths of a
-    # degree, counter-clockwise from 3 o'clock.
-    p.drawArc(box, int(95 * 16), int(300 * 16))
-
-    r = box.width() / 2.0
-    cx, cy = box.center().x(), box.center().y()
-    head = size * 0.30
-    tip_x = cx + r * 0.10
-    # Sits on the arc's open end at the top, pointing clockwise (to the
-    # right), which is what makes the loop read as turning.
-    path = QPainterPath()
-    path.moveTo(QPointF(tip_x + head * 0.62, cy - r))
-    path.lineTo(QPointF(tip_x - head * 0.32, cy - r - head * 0.42))
-    path.lineTo(QPointF(tip_x - head * 0.32, cy - r + head * 0.42))
-    path.closeSubpath()
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(color))
-    p.drawPath(path)
-    p.end()
-    return QIcon(pixmap)
+    return nora_icons.icon("again", color, size)
 
 
 def _about_glyph_icon(color, size=16):
-    """Lowercase i in a ring.
-
-    The stem is deliberately short and the dot is a separate filled circle
-    with real space above it: drawn any taller, or with a heavier pen, the
-    two fuse at 16px and the glyph reads as an exclamation mark -- which
-    says "warning", not "about".
-    """
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(color))
-    pen.setWidthF(1.4)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    inset = 1.5
-    p.drawEllipse(QRectF(inset, inset, size - 2 * inset, size - 2 * inset))
-
-    cx = size / 2.0
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(color))
-    dot = size * 0.115
-    p.drawEllipse(QRectF(cx - dot / 2.0, size * 0.255, dot, dot))
-    stem_w = size * 0.105
-    p.drawRoundedRect(QRectF(cx - stem_w / 2.0, size * 0.455, stem_w, size * 0.275),
-                      stem_w / 2.0, stem_w / 2.0)
-    p.end()
-    return QIcon(pixmap)
+    return nora_icons.icon("info", color, size)
 
 
 def _theme_glyph_icon(color, moon=True, size=14):
-    """Crescent moon (dark) or sun (light), drawn as vector.
-
-    The crescent is a filled disc with a second disc punched out of it via
-    Clear composition -- a real crescent, rather than two overlapping
-    shapes that only look right against one specific background."""
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color))
-
-    if moon:
-        r = size * 0.44
-        cx = cy = size / 2.0
-        painter.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
-        painter.setCompositionMode(QPainter.CompositionMode_Clear)
-        painter.drawEllipse(QRectF(cx - r + size * 0.26, cy - r - size * 0.10,
-                                   r * 2, r * 2))
-    else:
-        r = size * 0.24
-        cx = cy = size / 2.0
-        painter.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
-        pen = QPen(QColor(color))
-        pen.setWidthF(1.4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        import math
-        for i in range(8):
-            a = math.radians(i * 45)
-            x0, y0 = cx + math.cos(a) * r * 1.7, cy + math.sin(a) * r * 1.7
-            x1, y1 = cx + math.cos(a) * r * 2.4, cy + math.sin(a) * r * 2.4
-            painter.drawLine(int(x0), int(y0), int(x1), int(y1))
-    painter.end()
-    return QIcon(pixmap)
-
+    return nora_icons.icon("moon" if moon else "sun", color, size)
 
 
 def _settings_glyph_icon(color, size=16):
-    """A gear: a ring with six squared teeth and an open hub. Six, not
-    eight -- at 16px eight teeth close up into a serrated disc."""
-    scale = 2
-    pixmap = QPixmap(size * scale, size * scale)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(scale, scale)
-    c = QPointF(size / 2.0, size / 2.0)
-    outer, inner, hub = size * 0.40, size * 0.29, size * 0.12
-    path = QPainterPath()
-    teeth = 6
-    for i in range(teeth * 2):
-        a0 = math.radians(i * 180.0 / teeth - 90 - 180.0 / teeth / 2)
-        a1 = math.radians((i + 1) * 180.0 / teeth - 90 - 180.0 / teeth / 2)
-        r = outer if i % 2 == 0 else inner
-        p0 = QPointF(c.x() + r * math.cos(a0), c.y() + r * math.sin(a0))
-        p1 = QPointF(c.x() + r * math.cos(a1), c.y() + r * math.sin(a1))
-        if i == 0:
-            path.moveTo(p0)
-        else:
-            path.lineTo(p0)
-        path.lineTo(p1)
-    path.closeSubpath()
-    ring = QPainterPath()
-    ring.addEllipse(c, hub + 0.2, hub + 0.2)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(color))
-    p.drawPath(path.subtracted(ring))
-    p.end()
-    pixmap.setDevicePixelRatio(scale)
-    return QIcon(pixmap)
+    return nora_icons.icon("sliders", color, size)
 
 
 # ── Title-bar chrome ────────────────────────────────────────────────────
@@ -639,7 +545,8 @@ class _TabPill(QPushButton):
         font.setPixelSize(13)
         font.setWeight(QFont.Weight.DemiBold)
         width = QFontMetricsF(font).horizontalAdvance(self.text())
-        self.setFixedWidth(int(math.ceil(width)) + 26)
+        icon = 0 if self.icon().isNull() else self.iconSize().width() + 5
+        self.setFixedWidth(int(math.ceil(width)) + 26 + icon)
 
     def set_badge(self, visible):
         self._badge = bool(visible)
@@ -718,6 +625,15 @@ class _NavIsland(_GlassCapsule):
     def add_pill(self, pill):
         self._row.addWidget(pill)
         self._pills.append(pill)
+
+    def refit(self):
+        """The labels changed width: lay them out again."""
+        self._anim.stop()
+        self._sliding = None
+        self._row.invalidate()
+        self._row.activate()
+        self.updateGeometry()
+        self.update()
 
     def set_current(self, index, animate=True):
         if not 0 <= index < len(self._pills):
@@ -1301,6 +1217,7 @@ class MainWindow(FramelessMainWindow):
         self.tabs.tabBar().hide()
         self._tab_buttons = []
         self.tabs.currentChanged.connect(self._sync_island_selection)
+        self.tabs.currentChanged.connect(lambda _i: self.isVisible() and self._apply_corners())
 
         self._island = _NavIsland()
         self._island.reduce_motion = bool(self._setting("reduce_motion", False))
@@ -1390,7 +1307,7 @@ class MainWindow(FramelessMainWindow):
             # Weight pinned because Inter is a variable font whose default
             # instance isn't guaranteed to be Regular.
             font = QFont()
-            font.setFamilies(["Inter", "Segoe UI Variable", "Segoe UI",
+            font.setFamilies(["Segoe UI Variable Text", "Segoe UI Variable", "Inter", "Segoe UI",
                               "Segoe UI Emoji", "Segoe UI Symbol"])
             font.setPointSize(10)
             font.setWeight(QFont.Weight.Medium)
@@ -1416,6 +1333,19 @@ class MainWindow(FramelessMainWindow):
         self._logo_label.setPixmap(pixmap)
 
     # ------------------------------------------------------------- tabs ---
+    _TAB_ICONS = {"Video": "video", "Torrent": "magnet", "Images": "images", "Music": "note",
+                  "Browser": "browser", "Download": "download", "History": "history"}
+
+    def _dress_pill(self, btn, icons=True):
+        name = self._TAB_ICONS.get(btn.text())
+        if name and icons:
+            t = theme.tokens(self.dark_mode)
+            btn.setIconSize(QSize(15, 15))
+            btn.setIcon(nora_icons.icon(name, t["text_muted"], 15, checked=t["text"]))
+        else:
+            btn.setIcon(QIcon())
+        btn.fit_width()
+
     def add_tab(self, widget, label):
         """Adds a page. The page goes into the bar-less QTabWidget and a
         label into the nav island; both only ever grow through here, so
@@ -1423,7 +1353,7 @@ class MainWindow(FramelessMainWindow):
         index = self.tabs.count()
         self.tabs.addTab(widget, label)
         btn = _TabPill(label)
-        btn.fit_width()
+        self._dress_pill(btn)
         btn.clicked.connect(lambda _c=False, i=index: self.tabs.setCurrentIndex(i))
         self._island.add_pill(btn)
         self._tab_buttons.append(btn)
@@ -1635,7 +1565,7 @@ class MainWindow(FramelessMainWindow):
             mica.remove_frosted_glass(self)
             self._effect = None
         self._central.set_look(mode=mode)
-        self._apply_window_border()
+        self._apply_corners()
         self.update()
 
     def _apply_look(self):
@@ -1656,6 +1586,9 @@ class MainWindow(FramelessMainWindow):
         self._wordmark.set_colors(t["text"], t["wordmark"], self.dark_mode,
                                   palettes.spec(self.dark_mode)["glows"][1][0])
         muted = t["text_muted"]
+        icons = bool(self._tab_buttons) and not self._tab_buttons[0].icon().isNull()
+        for button in self._tab_buttons:
+            self._dress_pill(button, icons)
         self.settings_btn.setIcon(_settings_glyph_icon(muted))
         self.theme_btn.setIcon(_theme_glyph_icon(muted, moon=self.dark_mode, size=16))
         self.update_btn.setIcon(_updates_glyph_icon(muted))
@@ -1672,6 +1605,31 @@ class MainWindow(FramelessMainWindow):
             w.update()
         self.titleBar.refresh_caption(getattr(self, "_nc_hover_btn", None))
 
+    def _native_page(self):
+        tabs = getattr(self, "tabs", None)
+        page = tabs.currentWidget() if tabs is not None else None
+        return bool(getattr(page, "hosts_native_views", False))
+
+    def _own_corners(self):
+        """Whether the app is cutting the corners itself just now."""
+        return not (self.isMaximized() or self.isFullScreen() or getattr(self, "_snapped", False)
+                    or self._backdrop_mode == cinema.DESKTOP or self._native_page())
+
+    def _apply_corners(self):
+        floating = not (self.isMaximized() or self.isFullScreen() or getattr(self, "_snapped", False))
+        own = self._own_corners()
+        mica.set_rounded_corners(self, floating and not own)
+        cut = getattr(self, "_corner_cut", None)
+        if cut is None:
+            cut = self._corner_cut = _CornerCut(self, BackdropSurface.CORNER_RADIUS)
+        cut.setVisible(own)
+        if self._backdrop_mode != cinema.DESKTOP and own != getattr(self, "_see_through", False):
+            self._see_through = own
+            mica.set_see_through(self, own)
+        if own:
+            cut.fit()
+        self._apply_window_border()
+
     def _apply_window_border(self):
         """The 1px edge Windows 11 draws around a window, set to a tone of
         the backdrop instead of the system accent -- a bright system-blue
@@ -1681,7 +1639,8 @@ class MainWindow(FramelessMainWindow):
             return
         try:
             import ctypes
-            if self.isMaximized() or self.isFullScreen() or getattr(self, "_snapped", False):
+            if (self.isMaximized() or self.isFullScreen() or getattr(self, "_snapped", False)
+                    or self._own_corners()):
                 # No edge at all: an explicit colour is drawn even on a
                 # maximized window, which put a 1px line around the whole
                 # screen (caught by tests/test_maximized_corners.py). A
@@ -1840,9 +1799,7 @@ class MainWindow(FramelessMainWindow):
             # do: rounded while floating, square while maximized -- rounded
             # corners pressed into the screen's own corners show the desktop
             # through them.
-            mica.set_rounded_corners(
-                self, not (self.isMaximized() or self.isFullScreen() or self._snapped))
-            self._apply_window_border()
+            self._apply_corners()
             self._ensure_native_caption_buttons()
             QTimer.singleShot(80, self._on_dpi_or_scale_changed)
             self._schedule_snap_check()
@@ -1880,8 +1837,7 @@ class MainWindow(FramelessMainWindow):
         if snapped == self._snapped:
             return
         self._snapped = snapped
-        mica.set_rounded_corners(self, not (snapped or self.isMaximized() or self.isFullScreen()))
-        self._apply_window_border()
+        self._apply_corners()
         if getattr(self, "_central", None) is not None:
             self._central.update()
 
@@ -1910,8 +1866,7 @@ class MainWindow(FramelessMainWindow):
         self._ensure_native_caption_buttons()
         if not getattr(self, "_shown_once", False):
             self._shown_once = True
-            mica.set_rounded_corners(self, not (self.isMaximized() or self.isFullScreen()))
-            self._apply_window_border()
+            self._apply_corners()
             self._set_logo_pixmap()
             self._fit_title_row()
             if self._backdrop_mode == cinema.DESKTOP:
@@ -1933,6 +1888,9 @@ class MainWindow(FramelessMainWindow):
         super().resizeEvent(event)
         self._fit_title_row()
         self._schedule_snap_check()
+        cut = getattr(self, "_corner_cut", None)
+        if cut is not None and cut.isVisibleTo(self):
+            cut.fit()
 
     def _fit_title_row(self):
         """Drops the wordmark, and then the update pill, when the row can't
@@ -1947,6 +1905,16 @@ class MainWindow(FramelessMainWindow):
         room = self.width() - margins.left() - margins.right()
         spacing = row.spacing()
         fixed = [self._island, self._action_tray, self._donate_capsule]
+        everything = (sum(w.sizeHint().width() for w in fixed) + spacing * (len(fixed) + 1)
+                      + self._wordmark.width() + spacing)
+        had = not self._tab_buttons[0].icon().isNull() if self._tab_buttons else True
+        extra = sum(20 for b in self._tab_buttons if b.text() in self._TAB_ICONS)
+        want = everything + (0 if had else extra) <= room
+        if want != had:
+            for b in self._tab_buttons:
+                self._dress_pill(b, want)
+            self._island.refit()
+            self._sync_island_selection(self.tabs.currentIndex(), animate=False)
         # The two stretches either side of the nav are layout items too, and
         # each one costs a spacing gap even at zero width.
         need = sum(w.sizeHint().width() for w in fixed) + spacing * (len(fixed) + 2 - 1)

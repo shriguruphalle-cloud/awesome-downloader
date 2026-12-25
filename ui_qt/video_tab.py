@@ -12,8 +12,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from glob import escape as glob_escape, glob
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
@@ -29,6 +29,7 @@ from app.utils import (
 )
 
 from . import cinema, theme
+from . import nora_icons
 from . import motion
 from .widgets import Chip, RoundedImage, centered_column, make_card, section_label
 from .widgets.button import Button
@@ -43,26 +44,7 @@ MAX_CONTENT_W = 1760
 
 
 def _link_icon(color, size=16):
-    """Two interlocked rounded links -- the leading glyph in the URL field."""
-    scale = 2
-    pixmap = QPixmap(size * scale, size * scale)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(scale, scale)
-    pen = QPen(QColor(color))
-    pen.setWidthF(1.5)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    for dx in (-2.4, 2.4):
-        p.save()
-        p.translate(size / 2.0 + dx, size / 2.0 - dx)
-        p.rotate(-45)
-        p.drawRoundedRect(QRectF(-4.6, -2.4, 9.2, 4.8), 2.4, 2.4)
-        p.restore()
-    p.end()
-    pixmap.setDevicePixelRatio(scale)
-    return QIcon(pixmap)
+    return nora_icons.icon("link", color, size)
 
 
 def _pil_to_pixmap(img):
@@ -75,30 +57,7 @@ def _pil_to_pixmap(img):
 
 
 def _close_glyph(color, size=10):
-    """Small vector X for the queue card's remove button -- drawn rather
-    than typed, so it cannot fall foul of the bundled font's glyph coverage
-    the way a literal multiplication sign would.
-
-    Size is even, and the button it goes in is 22px, because a 9px glyph in
-    a 22px box has no integer centre -- Qt has to round, and the X sat 2px
-    up and to the left of true centre. The endpoints are QPointF as well:
-    int()-truncating them made the two strokes span different distances, so
-    the cross was lopsided before it was even placed."""
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(color))
-    pen.setWidthF(1.5)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    painter.setPen(pen)
-    m = size * 0.2
-    far = size - m
-    painter.drawLine(QPointF(m, m), QPointF(far, far))
-    painter.drawLine(QPointF(far, m), QPointF(m, far))
-    painter.end()
-    return QIcon(pixmap)
-
+    return nora_icons.icon("close", color, size + 4)
 
 
 def _remove_partials(job, finished_too=False):

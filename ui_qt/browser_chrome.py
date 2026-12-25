@@ -53,8 +53,10 @@ def draw_icon(p, kind, rect, color, weight=1.0):
     """Line icons drawn on a 24-unit grid and scaled into `rect`, so they
     stay crisp at any size and display scale (font glyphs didn't: several
     rendered as a few faint pixels in this font stack)."""
-    from . import music_icons
+    from . import music_icons, nora_icons
     if music_icons.draw(p, kind, rect, color):
+        return
+    if nora_icons.draw(p, kind, rect, color):
         return
     s = min(rect.width(), rect.height())
     u = s / 24.0

@@ -54,8 +54,8 @@ class _PaintedCard(QFrame):
 
 
 def section_label(text):
-    """The small-caps, widely tracked label that heads a panel."""
-    label = QLabel(text.upper())
+    """The title that heads a panel, in NORA's italic serif."""
+    label = QLabel(text[:1].upper() + text[1:].lower() if text.isupper() else text)
     label.setObjectName("sectionLabel")
     return label
 

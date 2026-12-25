@@ -341,11 +341,11 @@ def render_backdrop(width, height, dark=True, dpr=1.0, band=0):
 # bottom one (the site's inset box-shadows).
 _GLASS = {
     True: {
-        0: {"tint": None, "fill": (255, 255, 255, 16), "edge": (255, 255, 255, 32),
+        0: {"grain": 6, "tint": None, "fill": (255, 255, 255, 16), "edge": (255, 255, 255, 32),
             "top": (255, 255, 255, 56), "bottom": (0, 0, 0, 70)},
-        1: {"tint": None, "fill": (255, 255, 255, 18), "edge": (255, 255, 255, 34),
+        1: {"grain": 4, "tint": None, "fill": (255, 255, 255, 18), "edge": (255, 255, 255, 34),
             "top": (255, 255, 255, 40), "bottom": (0, 0, 0, 50)},
-        2: {"tint": "palette", "fill": (255, 255, 255, 10), "edge": (255, 255, 255, 30),
+        2: {"grain": 5, "tint": "palette", "fill": (255, 255, 255, 10), "edge": (255, 255, 255, 30),
             "top": (255, 255, 255, 46), "bottom": (0, 0, 0, 60)},
     },
     # Pearl glass is frosted, not white: under half-white over the frost,
@@ -353,11 +353,11 @@ _GLASS = {
     # outline read as a printed box), and the contact shadow below it
     # (paint_contact_shadow) to lift it off the field.
     False: {
-        0: {"tint": None, "fill": (255, 255, 255, 74), "edge": (255, 255, 255, 140),
+        0: {"grain": 7, "tint": None, "fill": (255, 255, 255, 74), "edge": (255, 255, 255, 140),
             "top": (255, 255, 255, 230), "bottom": (40, 60, 110, 24)},
-        1: {"tint": None, "fill": (255, 255, 255, 60), "edge": (255, 255, 255, 120),
+        1: {"grain": 4, "tint": None, "fill": (255, 255, 255, 60), "edge": (255, 255, 255, 120),
             "top": (255, 255, 255, 190), "bottom": (40, 60, 110, 18)},
-        2: {"tint": (255, 255, 255, 56), "fill": (255, 255, 255, 26), "edge": (255, 255, 255, 140),
+        2: {"grain": 6, "tint": (255, 255, 255, 56), "fill": (255, 255, 255, 26), "edge": (255, 255, 255, 140),
             "top": (255, 255, 255, 230), "bottom": (40, 60, 110, 20)},
     },
 }
@@ -428,10 +428,15 @@ def paint_glass(p, widget, rect=None, radius=16.0, tier=0, dark=None, sample=Tru
         p.fillPath(path, QColor(*palettes.chrome_tint(bool(dark))))
     elif spec["tint"]:
         p.fillPath(path, QColor(*spec["tint"]))
-    p.fillPath(path, QColor(*spec["fill"]))
+    # The pane's own body: thicker where the light falls on it, thinner toward the far corner.
+    p.fillPath(path, QBrush(_across(rect, spec["fill"], ((0.0, 1.8), (0.45, 1.0), (1.0, 0.7)))))
+    if sample:
+        # the grain of frosted glass: what tells it apart from a tinted pane
+        p.fillPath(path, QBrush(_noise_tile(spec["grain"])))
 
+    # The rim: lit where it faces the light, nearly gone along the sides, a faint return opposite.
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor(*spec["edge"]), 1.0))
+    p.setPen(QPen(QBrush(_across(rect, spec["edge"], ((0.0, 2.6), (0.3, 0.9), (0.7, 0.55), (1.0, 1.7)))), 1.0))
     p.drawPath(path)
 
     # The light-catch and the shadow: the same outline 1px inside, lit only
@@ -457,6 +462,15 @@ def paint_glass(p, widget, rect=None, radius=16.0, tier=0, dark=None, sample=Tru
         bottom.setColorAt(1.0, shade)
         p.setPen(QPen(QBrush(bottom), 1.0))
         p.drawPath(inner)
+
+
+def _across(rect, rgba, stops):
+    """A gradient from the rect's top left to its bottom right, `rgba` at each stop with its alpha scaled."""
+    g = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    r, gr, b, a = rgba
+    for at, k in stops:
+        g.setColorAt(at, QColor(r, gr, b, max(0, min(255, int(a * k)))))
+    return g
 
 
 def paint_contact_shadow(p, rect, radius, dark, depth=3.0):
