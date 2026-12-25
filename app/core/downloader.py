@@ -380,12 +380,6 @@ def _video_site_without_video(info):
     return any(k in key for k in _VIDEO_EXTRACTORS) or bool(info.get("duration"))
 
 
-def embedded_source(url):
-    """The first video a page shows from somewhere else, or None."""
-    found = page_media.find(url)
-    return found[0][0] if found else None
-
-
 _playlists = {}
 _playlist_port = []
 

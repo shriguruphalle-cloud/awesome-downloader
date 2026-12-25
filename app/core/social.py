@@ -347,14 +347,6 @@ def new_group(title, member_ids):
     return call("POST", "/v1/chats", {"kind": "group", "title": title, "members": list(member_ids)}).get("chat")
 
 
-def rename_group(chat_id, title):
-    return call("PATCH", "/v1/chats/" + chat_id, {"title": title}).get("chat")
-
-
-def add_members(chat_id, member_ids):
-    return call("POST", "/v1/chats/%s/members" % chat_id, {"add": list(member_ids)}).get("chat")
-
-
 def leave_chat(chat_id):
     return call("POST", "/v1/chats/%s/leave" % chat_id)
 

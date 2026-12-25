@@ -3146,11 +3146,6 @@ class MusicTab(SocialPages, MusicMore, MusicOwner, QWidget):
         b.clicked.connect(flip)
         return b
 
-    def _add_ring(self, track):
-        b = RingButton("plus", "Add to a playlist")
-        b.clicked.connect(lambda: self._playlist_menu(track, QCursor.pos()))
-        return b
-
     # ---- explore ----
     EXPLORE_CHIPS = ("All", "Bollywood", "Indian pop", "Indian indie", "Punjabi", "Desi hip-hop", "Romance", "Sad",
                      "Party", "Chill", "Feel good", "Workout", "Focus", "Devotional", "Ghazal/sufi",
