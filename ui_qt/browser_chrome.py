@@ -1121,7 +1121,7 @@ class TabStrip(QWidget):
     close_all_clicked = Signal()
     reordered = Signal(int, int)
 
-    H = 40
+    H = 33
     GAP = 4
     PAD_L = 8
     PAD_R = 8
@@ -2594,7 +2594,7 @@ class BookmarksBar(QWidget):
     # (centred in a 32px bar they had 11px above and 2px below -- reported
     # as misaligned, the All bookmarks pill hugging the line).
     CHIP = 26
-    GAP = 8
+    GAP = 3
     LEFT, RIGHT = 8, 10
     H = CHIP + GAP + 1
 

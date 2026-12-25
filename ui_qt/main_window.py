@@ -27,7 +27,7 @@ from app import config
 from app.logging_setup import get_logger
 from app.utils import settings as settings_store
 
-from . import cinema, motion, nora_icons, palettes, theme
+from . import cinema, motion, nora_icons, palettes, popup_toggle, theme
 from .widgets import progress as progress_widgets
 from .widgets.wordmark import Wordmark
 from .dialogs.about_dialog import show_about
@@ -823,7 +823,7 @@ class _UpdatePill(QPushButton):
 # which is why the dots used to hug the top edge, above the row's centre.
 #
 # The title row: the 34px nav island with 9px of glass above and below it.
-_TITLEBAR_H = 52
+_TITLEBAR_H = 44
 # 12px (macOS's own size) was reported as too small to find at a glance.
 _CAPTION_DOT = 16        # dot diameter
 _CAPTION_BTN_W = 28      # one dot's hit area; also the dots' pitch
@@ -1300,6 +1300,7 @@ class MainWindow(FramelessMainWindow):
         f11.activated.connect(self.toggle_app_fullscreen)
 
         theme.load_custom_fonts()
+        popup_toggle.install()
         app = QApplication.instance()
         if app is not None:
             # A family *chain*: Inter has no glyphs for the few symbols the

@@ -491,7 +491,7 @@ class BrowserTab(QWidget):
     _stream_picked = Signal(str, str, object)      # (page, title, (stream, referer))
 
     SLEEP_AFTER_S = 10 * 60
-    TOOLBAR_H = 48
+    TOOLBAR_H = 38
 
     # Web pages are native windows: MainWindow's page cross-fade skips this tab.
     hosts_native_views = True
@@ -570,7 +570,7 @@ class BrowserTab(QWidget):
         self.toolbar = QWidget()
         self.toolbar.setFixedHeight(self.TOOLBAR_H)
         bar = QHBoxLayout(self.toolbar)
-        bar.setContentsMargins(8, 6, 10, 8)
+        bar.setContentsMargins(8, 2, 10, 4)
         bar.setSpacing(4)
         self.back_btn = ChromeButton("back", "Back (Alt+Left)")
         self.fwd_btn = ChromeButton("forward", "Forward (Alt+Right)")
@@ -599,7 +599,8 @@ class BrowserTab(QWidget):
         # -- or a click on a New Tab -- lists every bookmark.
         # Adding a bookmark is the address bar's star (Chrome's place for it);
         # this button is the way to every bookmark.
-        self.bookmarks_btn = ChromeButton("bookmark", "All bookmarks (Ctrl+Shift+O)")
+        self.bookmarks_btn = ChromeButton("bookmark", "Show or hide the bookmarks bar (Ctrl+Shift+B). "
+                                                      "Right-click for all bookmarks")
         self.bookmarks_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.bookmarks_btn.customContextMenuRequested.connect(
             lambda _pos: self._show_bookmarks_panel(self.bookmarks_btn))
@@ -661,7 +662,7 @@ class BrowserTab(QWidget):
         self.address.escaped.connect(self._focus_page)
         self.address.zoom_reset.connect(lambda: self._set_zoom(1.0))
         self.download_btn.clicked.connect(self._send_current_to_video_tab)
-        self.bookmarks_btn.clicked.connect(lambda: self._show_bookmarks_panel(self.bookmarks_btn))
+        self.bookmarks_btn.clicked.connect(self._toggle_bookmarks_bar)
         self.pip_btn.clicked.connect(lambda: self.toggle_pip())
         self.address.star_clicked.connect(self._on_bookmark_button)
         self.shield_btn.clicked.connect(self._show_adguard_panel)
@@ -2000,15 +2001,16 @@ class BrowserTab(QWidget):
         self._sync_bookmarks_bar()
 
     def _sync_bookmarks_bar(self):
-        """The bar when it's wanted and has something on it; otherwise the toolbar's button leads to them, so there
-        is one way in at a time, not two."""
+        """The bar when it's switched on and has something on it (empty, it would only take room from the page); the
+        toolbar's button is lit while it shows."""
         bookmarks = browser_data.load_bookmarks()
         show = bool(browser_data.get_pref("bookmarks_bar", True)) and bool(bookmarks)
         if show:
             self.bookmarks_bar.set_bookmarks(bookmarks)
         changed = self.bookmarks_bar.isHidden() == show
         self.bookmarks_bar.setVisible(show)
-        self.bookmarks_btn.setVisible(not show)
+        self.bookmarks_btn.tint = QColor(self._t["brand"]) if show else None
+        self.bookmarks_btn.update()
         if changed and hasattr(self, "pages"):
             self.update()
             QTimer.singleShot(0, self._apply_home_backdrop)
@@ -2058,9 +2060,11 @@ class BrowserTab(QWidget):
         QTimer.singleShot(400, self._apply_home_backdrop)
 
     def _toggle_bookmarks_bar(self):
-        on = not bool(browser_data.get_pref("bookmarks_bar", True))
+        on = self.bookmarks_bar.isHidden()
         browser_data.set_pref("bookmarks_bar", on)
         self._sync_bookmarks_bar()
+        if on and self.bookmarks_bar.isHidden():
+            show_toast(self.pages, "No bookmarks yet: the star in the address bar adds the page you're on.")
 
     def _open_bookmark(self, url, background):
         """A bookmark opens in a new tab, so the page you're on stays put.
