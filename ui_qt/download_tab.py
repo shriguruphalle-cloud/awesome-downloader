@@ -22,7 +22,7 @@ from . import motion
 
 # Past this width a list of cards stops reading as a list and starts reading
 # as a spreadsheet; the column centres in whatever is left over instead.
-MAX_CONTENT_W = 1760
+MAX_CONTENT_W = 1280
 
 
 class DownloadTab(QWidget):

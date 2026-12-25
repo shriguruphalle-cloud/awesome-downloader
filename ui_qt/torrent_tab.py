@@ -34,7 +34,7 @@ from .widgets import AnimatedProgressBar, EmptyState, centered_column, make_card
 from .widgets.button import Button
 
 # The page is a centred column no wider than this.
-MAX_CONTENT_W = 1760
+MAX_CONTENT_W = 1280
 
 logger = get_logger("torrent_tab")
 

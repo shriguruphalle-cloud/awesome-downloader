@@ -40,7 +40,7 @@ logger = get_logger("history_tab")
 _KIND_LABEL = {"video": "VIDEO", "audio": "AUDIO", "torrent": "TORRENT", "image": "IMAGE"}
 _FILTERS = (("all", "All"), ("video", "Videos"), ("audio", "Audio"), ("image", "Images"), ("torrent", "Torrents"))
 _THUMB_W, _THUMB_H = 104, 58      # 16:9
-MAX_CONTENT_W = 1760
+MAX_CONTENT_W = 1280
 
 
 def _pil_to_pixmap(img):

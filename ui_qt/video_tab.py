@@ -15,7 +15,7 @@ from glob import escape as glob_escape, glob
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -36,6 +36,9 @@ from .widgets.button import Button
 
 logger = get_logger("video_tab")
 
+# On a wide window the queue stands beside the form instead of under it (_arrange).
+SIDE_BY_SIDE_W = 1400       # the tab's width from which there is room for both
+STACKED_MAX_W = 1180        # one column alone: wider, and a button ends up a screen away from its label
 # The page is a centred column no wider than this -- see centered_column().
 # It was 1080, which kept a maximized window's pages a narrow strip down the
 # middle of the screen ("maximized, the UI stays small"); 1760 fills a
@@ -589,10 +592,20 @@ class VideoTab(QWidget):
         self._scroll.setWidget(body)
         outer.addWidget(self._scroll)
 
-        column = centered_column(body, MAX_CONTENT_W)
-        root = QVBoxLayout(column)
-        root.setContentsMargins(0, 0, 0, 4)
+        column = self._column = centered_column(body, STACKED_MAX_W)
+        page = QVBoxLayout(column)
+        page.setContentsMargins(0, 0, 0, 4)
+        page.setSpacing(12)
+        self._split = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._split.setContentsMargins(0, 0, 0, 0)
+        self._split.setSpacing(12)
+        page.addLayout(self._split)
+        form = QWidget()
+        form.setObjectName("videoForm")
+        root = QVBoxLayout(form)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
+        self._split.addWidget(form, 1, Qt.AlignmentFlag.AlignTop)
 
         # ---- Hero: the link field ----
         # The one thing every visit starts with, so it gets the most room on
@@ -788,11 +801,14 @@ class VideoTab(QWidget):
         root.addLayout(summary_row)
         self.summary_chip.setVisible(False)
 
-        # ---- Where it lands ----
-        out_card, out_layout = make_card("Save to")
-        root.addWidget(out_card)
+        # ---- Where it lands: the foot of the same card ----
+        foot = QFrame()
+        foot.setObjectName("divider")
+        foot.setFixedHeight(1)
+        opts_layout.addWidget(foot)
         dir_row = QHBoxLayout()
         dir_row.setSpacing(8)
+        dir_row.addWidget(self._label("Save to", "muted"))
         self.dir_entry = QLineEdit(self.download_dir)
         dir_row.addWidget(self.dir_entry, 1)
         browse_btn = Button("Browse")
@@ -803,7 +819,7 @@ class VideoTab(QWidget):
         open_folder_btn.setCursor(Qt.PointingHandCursor)
         open_folder_btn.clicked.connect(self.open_download_folder)
         dir_row.addWidget(open_folder_btn)
-        out_layout.addLayout(dir_row)
+        opts_layout.addLayout(dir_row)
 
         # ---- Queue: links lined up but not started ----
         # Hidden until something is queued, so the page looks the same as
@@ -839,13 +855,28 @@ class VideoTab(QWidget):
         queue_layout.addLayout(self.queue_list_layout)
 
         self.queue_card.setVisible(False)
-        root.addWidget(self.queue_card)
+        self._split.addWidget(self.queue_card, 1, Qt.AlignmentFlag.AlignTop)
 
         self.ffmpeg_warn_label = QLabel("")
         self.ffmpeg_warn_label.setObjectName("dangerText")
         self.ffmpeg_warn_label.setWordWrap(True)
-        root.addWidget(self.ffmpeg_warn_label)
-        root.addStretch(1)
+        page.addWidget(self.ffmpeg_warn_label)
+        page.addStretch(1)
+
+    def _arrange(self):
+        """Side by side when the window is wide and there is a queue to show; one column otherwise."""
+        column = getattr(self, "_column", None)
+        if column is None or not hasattr(self, "queue_card"):
+            return
+        wide = self.width() >= SIDE_BY_SIDE_W and not self.queue_card.isHidden()
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        if self._split.direction() != direction:
+            self._split.setDirection(direction)
+        column.setMaximumWidth(MAX_CONTENT_W if wide else STACKED_MAX_W)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
 
     def _dark_mode(self):
         """Current theme, for widgets that paint themselves and so can't get
@@ -1617,6 +1648,7 @@ class VideoTab(QWidget):
             self.queue_list_layout.insertWidget(index, strip)
             self._queue_strips.insert(min(index, len(self._queue_strips)), strip)
         self.queue_card.setVisible(True)
+        self._arrange()
         self._update_queue_header()
         # A link you just added should be somewhere you can see, not below the
         # fold of a queue that has grown past the window. Skipped while a
@@ -1646,6 +1678,7 @@ class VideoTab(QWidget):
             strip.deleteLater()
             if not self._queue_strips:
                 self.queue_card.setVisible(False)
+                self._arrange()
         motion.shrink_out(strip, drop)
 
     def _on_card_selected(self, card):
