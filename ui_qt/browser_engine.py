@@ -239,8 +239,14 @@ class BrowserServices(QObject):
             logger.info("AdGuard is not bundled with this build")
             self.adguard_ready.emit(False)
             return
+        self._adguard_tries = 0
+        self._load_adguard()
+
+    def _load_adguard(self):
+        if self._service is None or self._service.core is None:
+            return
         webview2.then(self._service.core.Profile.GetBrowserExtensionsAsync(),
-                      self._on_extensions, self._adguard_failed)
+                      self._on_extensions, lambda msg: self._adguard_failed(msg, "listing the extensions"))
 
     def _on_extensions(self, extensions):
         path = adguard_dir()
@@ -257,10 +263,17 @@ class BrowserServices(QObject):
             except Exception:   # noqa: BLE001
                 pass
         webview2.then(self._service.core.Profile.AddBrowserExtensionAsync(path),
-                      lambda ext: self._use_adguard(ext.Id, fresh=True), self._adguard_failed)
+                      lambda ext: self._use_adguard(ext.Id, fresh=True),
+                      lambda msg: self._adguard_failed(msg, "adding it from %s" % path))
 
-    def _adguard_failed(self, msg):
-        logger.error("AdGuard could not be loaded: %s", msg)
+    def _adguard_failed(self, msg, step="loading it"):
+        # it can fail just after the engine starts (its files still held): tried twice more before giving up
+        self._adguard_tries = getattr(self, "_adguard_tries", 0) + 1
+        if self._adguard_tries < 3:
+            logger.warning("AdGuard: %s failed (%s); trying again", step, str(msg).splitlines()[0][:200])
+            QTimer.singleShot(2500 * self._adguard_tries, self._load_adguard)
+            return
+        logger.error("AdGuard could not be loaded (%s): %s", step, msg)
         self.adguard_error = str(msg)
         self.adguard_ready.emit(False)
 
