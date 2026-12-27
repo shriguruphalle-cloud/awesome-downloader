@@ -19,7 +19,6 @@ from app import config  # noqa: E402
 os.environ.setdefault("AWESOME_MUSIC_HOME", os.path.join(config.APPDATA_DIR, "music-brain"))
 os.makedirs(os.environ["AWESOME_MUSIC_HOME"], exist_ok=True)
 
-_ready = False
 _lock = threading.Lock()
 _taste = None
 _moods = None
@@ -71,28 +70,6 @@ def use_taste(model):
 
 
 # ------------------------------------------------------------------ start ---
-def init(home, downloads):
-    """Where the app keeps its things -- before anything else is imported."""
-    global _ready
-    with _lock:
-        if _ready:
-            return _ok(True)
-        os.environ["AWESOME_MUSIC_HOME"] = home
-        os.environ["AWESOME_MUSIC_DOWNLOADS"] = downloads
-        os.makedirs(home, exist_ok=True)
-        try:
-            import certifi
-            os.environ.setdefault("SSL_CERT_FILE", certifi.where())
-        except Exception:   # noqa: BLE001 -- the system's own then
-            pass
-        _phone_wording()
-        _ready = True
-
-    def warm():     # heavy, and only playing needs it: not on the way to the app opening, but ready for the first song
-        time.sleep(4)
-        _yt_dlp_version()
-    threading.Thread(target=warm, daemon=True, name="warm-yt-dlp").start()
-    return _ok(True)
 
 
 def versions():
@@ -100,34 +77,6 @@ def versions():
     return _ok({"python": sys.version.split()[0], "yt_dlp": _yt_dlp_version()})
 
 
-# What went wrong, said for the phone: the desktop's words point to its Browser tab's
-# sign-in, which the phone app doesn't have.
-_PHONE_WORDS = (
-    ("not a bot", "YouTube is asking this connection to prove it isn't a bot. Wait a few minutes, or switch "
-                  "between Wi-Fi and mobile data, then try again."),
-    ("sign-in to go on", "YouTube is asking this connection to prove it isn't a bot. Wait a few minutes, or switch "
-                         "between Wi-Fi and mobile data, then try again."),
-    ("age-restricted", "This song is age-restricted — YouTube plays it only to a signed-in account, and this app "
-                       "doesn't sign in."),
-)
-
-
-def _phone_wording():
-    """music_sources.friendly(), with the phone's words where the desktop's mention its Browser tab."""
-    from app.core import music_sources as ms
-    if getattr(ms.friendly, "_phone", False):
-        return
-    desktop = ms.friendly
-
-    def friendly(exc):
-        text = desktop(exc)
-        low = (str(exc or "") + " " + text).lower()
-        for key, words in _PHONE_WORDS:
-            if key in low:
-                return words
-        return text
-    friendly._phone = True
-    ms.friendly = friendly
 
 
 def _yt_dlp_version():
@@ -148,16 +97,6 @@ def taste():
 
 
 # ------------------------------------------------------------------ search --
-def search_part(part, query):
-    """One part of the universal search (music_sources.search_everywhere asks
-    all three at once; Kotlin does the same, one call each)."""
-    from app.core import music_sources as ms
-    jobs = {"music": ms.search_music, "free": ms.search_openverse, "live": ms.search_archive}
-    try:
-        got = jobs[part]((query or "").strip())
-        return _ok(tidy_search((query or "").strip(), got) if part == "music" else got)
-    except Exception as e:   # noqa: BLE001
-        return json.dumps({"error": ms._short(e)})
 
 
 # An upload rather than a release: "Video | Song...", "Full Video", "#hashtags", "(Official Video)", a film or
@@ -263,53 +202,6 @@ def _release_kind(rel, track=None):
     if _FILM.search(rel.get("title") or "") or "(from" in ((track or {}).get("title") or "").lower():
         return "Film soundtracks"
     return "Singles & EPs" if rel.get("_single") else "Albums"
-
-
-def artist_catalog_period(browse_id, period):
-    """The songs of one stretch of time -- a year ("2013") or a decade ("1990s") -- straight away, for when it's
-    picked before the catalogue has got that far. Same shape as artist_catalog's songs."""
-    def work():
-        from concurrent.futures import ThreadPoolExecutor
-        from app.core import ytmusic, upnext
-        cat = _CATALOG.get(browse_id)
-        if not cat:
-            json.loads(artist_catalog(browse_id, 0, 8))          # makes the catalogue's list of releases
-            cat = _CATALOG[browse_id]
-        cat["older"].wait(25)
-        p = str(period or "")
-
-        def inside(rel):
-            y = _year_of(rel)
-            if not y:
-                return False
-            return (str(int(y) // 10 * 10) + "s") == p if p.endswith("s") else y == p
-        rels = [r for r in cat["releases"] if inside(r)]
-        cached = cat.setdefault("period_pages", {})
-        if p in cached:
-            return cached[p]
-
-        def tracks_of(rel):
-            try:
-                return rel, ytmusic.album(rel["browse_id"]).get("tracks") or []
-            except Exception:   # noqa: BLE001
-                return rel, []
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            got = list(pool.map(tracks_of, rels))
-        out, seen = [], set()
-        for rel, tracks in got:
-            rel_lang = _release_language(rel, tracks)
-            for t in tracks:
-                lang = upnext.features(t, None).get("lang") or rel_lang
-                k = upnext.song_key(t)
-                if not k or (k, lang) in seen:
-                    continue
-                seen.add((k, lang))
-                out.append(dict(t, year=_year_of(rel), album=rel.get("title") or t.get("album") or "",
-                                album_browse=rel.get("browse_id"), artwork=t.get("artwork") or rel.get("artwork"),
-                                lang=lang or "", lang_name=_LANG_WORDS.get(lang or "", "Other"), kind_of=_release_kind(rel, t)))
-        cached[p] = out
-        return out
-    return _call(work)
 
 
 _ENGLISH = frozenset("""the you i me my your we our love it is in on of to and a be don't dont can't never all
@@ -1221,18 +1113,6 @@ def resolve(track, quality="high"):
     return _call(work)
 
 
-def forget_stream(track):
-    """A stream link that stopped working (expired, refused): asked for afresh next time."""
-    from app.core import music_sources as ms
-    t = _j(track)
-    with ms._streams_lock:
-        ms._streams.pop(ms._video_id(t), None)
-    with _q_lock:
-        for q in QUALITY_FORMATS:
-            _q_streams.pop((ms._video_id(t), q), None)
-    return _ok(True)
-
-
 def cached(track):
     from app.core import music_sources as ms
     return _ok(ms.cached(_j(track)) or "")
@@ -1472,205 +1352,7 @@ def _tag(path, t):
         get_logger("bridge").info("Couldn't tag %s", path, exc_info=True)
 
 
-def tag_mp3(path, track):
-    """A kept MP3 tagged as the desktop tags its own (ID3 v2.3): title, artist, album, year, cover."""
-    t = _j(track)
-    try:
-        import urllib.request
-        from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1
-        from app.core import music_sources as ms, ytmusic
-        try:
-            tags = ID3(path)
-        except ID3NoHeaderError:
-            tags = ID3()
-        for frame, value in ((TIT2, t.get("title")), (TPE1, t.get("artist")), (TALB, t.get("album")), (TDRC, t.get("year"))):
-            if value:
-                tags.add(frame(encoding=3, text=str(value)))
-        art = t.get("artwork") or ""
-        if art.startswith("http"):
-            req = urllib.request.Request(ytmusic.sized(art, 544), headers=ms.UA)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = resp.read(4 * 1024 * 1024)
-            if data[:3] == ms.JPEG_MAGIC or data[:8] == b"\x89PNG\r\n\x1a\n":
-                tags.add(APIC(encoding=3, mime="image/jpeg" if data[:3] == ms.JPEG_MAGIC else "image/png", type=3,
-                              desc="Album cover", data=data))
-        tags.save(path, v2_version=3)
-        return _ok(True)
-    except Exception as e:   # noqa: BLE001 -- a song without its tags is still a song
-        return _err(e)
-
-
-def keep_status(tid):
-    return _ok(_keeps.get(tid))
-
-
-def clear_cache():
-    from app.core import music_sources as ms
-    import glob
-    n = 0
-    for p in glob.glob(os.path.join(glob.escape(ms.CACHE_DIR), "*")):
-        try:
-            os.remove(p)
-            n += 1
-        except OSError:
-            pass
-    return _ok(n)
-
-
 # ------------------------------------------------------------------ lyrics --
-def lyrics_find(track, duration_s):
-    """Every version of the song's words (lyrics.find_versions), for the
-    song at its playing length."""
-    from app.core import upnext
-    t = _j(track)
-
-    def work():
-        hint = upnext.features(t, taste().memory)["lang"]
-        return _latin_first(_find_words(t, int(duration_s or t.get("duration") or 0), hint))
-    return _call(work)
-
-
-def _untimed(found):
-    """The words without their timing: they were timed for another cut of the song."""
-    for v in (found.get("versions") or {}).values():
-        if v.get("synced"):
-            v["plain"] = v.get("plain") or "\n".join(x for _ms, x in v.get("lines") or [])
-            v["lines"], v["synced"] = [], False
-    return found
-
-
-def _find_words(t, secs, hint):
-    """The song's words, tried harder than one look-up: LRCLIB matches a song by its name and its length,
-    and much of what plays is a music video -- a title full of tags, a length the record doesn't have.
-      1. as it plays;
-      2. once more after a moment -- a busy LRCLIB or a dropped connection isn't "no lyrics"
-         (the engine keeps an empty answer for the session; it's let go here);
-      3. a music video: under its song's own name, and the record's name, singer and length
-         (timed only when the lengths agree);
-      4. at any length -- the words, untimed.
-    """
-    import copy
-    from app.core import lyrics, music_sources as ms, ytmusic
-
-    def look(track, dur):
-        key = ("versions", track.get("id"), int(dur or 0))
-        got = copy.deepcopy(lyrics.find_versions(dict(track, duration=int(dur or 0)), hint))
-        if not got.get("versions"):
-            lyrics._cache.pop(key, None)
-        return got
-
-    found = look(t, secs)
-    if found.get("versions"):
-        return found
-    time.sleep(1.2)
-    found = look(t, secs)
-    if found.get("versions"):
-        return found
-    name = _song_name(t.get("title"), t.get("artist"))
-    try:
-        songs = ytmusic.search(name)["songs"][:6] if name else []
-    except Exception:
-        songs = []
-    want = ms._plain_title(name)
-    rec = next((s for s in songs if ms._plain_title(s.get("title")) == want), None)
-    if rec:
-        rd = int(rec.get("duration") or 0)
-        found = look(dict(rec, id=str(t.get("id")) + "#record"), rd)
-        if found.get("versions"):
-            return found if (secs and rd and abs(rd - secs) <= lyrics.LENGTH_SLACK_S) else _untimed(found)
-    if name and name != t.get("title"):
-        found = look(dict(t, id=str(t.get("id")) + "#name", title=name), secs)
-        if found.get("versions"):
-            return found
-    found = look(dict(t, id=str(t.get("id")) + "#any", title=name or t.get("title")), 0)
-    return _untimed(found) if found.get("versions") else found
-
-
-def _latin_first(found):
-    """The phone shows the words in English letters, on their own: when LRCLIB has no Roman-letter
-    version, one is made from the native script (how it's said, line by line, keeping the timing);
-    the native script and translations stay in the lyrics menu, not under each line."""
-    from app.core import lyrics
-    versions = (found or {}).get("versions") or {}
-    if not versions:
-        return found
-    if "Latn" not in versions:
-        native = next((c for c in found.get("order") or list(versions) if c != "Latn"), None)
-        res = versions.get(native) if native else None
-        if res:
-            lines = res.get("lines") or []
-            texts = [x for _ms, x in lines] if lines else (res.get("plain") or "").splitlines()
-            said = lyrics.pronounce(texts, native)
-            if said and sum(1 for x in said if x.strip()) >= max(1, len([x for x in texts if x.strip()]) // 2):
-                versions["Latn"] = {"lines": [[ms, x] for (ms, _o), x in zip(lines, said)] if lines else [],
-                                    "plain": "" if lines else "\n".join(said), "synced": bool(lines),
-                                    "spelt_out": True}
-                found["order"] = ["Latn"] + [c for c in found.get("order") or [] if c != "Latn"]
-    if "Latn" in versions:
-        found["main"] = "Latn"
-    found["sub"] = None
-    return found
-
-
-def lyrics_choice(found, main_pref, sub_pref):
-    """(the version shown, what's under each line) -- the desktop tab's
-    _lyrics_choice: "" nothing, "v:Deva" another version, "tr:en" a
-    translation, "pron" how it's said."""
-    found = _j(found) or {}
-    versions = found.get("versions") or {}
-    main = main_pref if main_pref in versions else found.get("main")
-    under = sub_pref or "auto"
-    if under == "auto":
-        under = ""                       # the words on their own, unless another line is asked for
-    if under == "auto" or (under.startswith("v:") and under[2:] not in versions
-                           and under[2:] != found.get("spell")):
-        dflt = found.get("sub")
-        under = ("v:" + dflt) if dflt and dflt != main else ""
-    if main in versions and not versions[main].get("synced"):
-        timed = [c for c in (found.get("order") or list(versions)) if versions[c].get("synced")]
-        if timed:
-            main = timed[0]
-    if under == "v:" + str(main):
-        under = ""
-    return _ok({"main": main, "under": under, "label": _lyrics_label(main, under)})
-
-
-def _lyrics_label(main, under):
-    from app.core import lyrics
-    name = lyrics.SHORT.get(main, main)
-    if not under:
-        return name
-    kind, _, arg = under.partition(":")
-    if kind == "v":
-        other = lyrics.SHORT.get(arg, arg)
-    elif kind == "tr":
-        other = dict(lyrics.TRANSLATE_TO).get(arg, arg)
-    else:
-        other = "Pronunciation"
-    return "%s  ·  %s" % (name, other)
-
-
-def lyrics_menu(found, main, under):
-    """The choices the desktop's lyrics-language menu offers."""
-    from app.core import lyrics
-    found = _j(found) or {}
-    versions = found.get("versions") or {}
-    shows = [{"value": c, "text": lyrics.SCRIPT_NAMES.get(c, c) + (" (spelt out)" if versions[c].get("spelt_out")
-                                                                   else ""), "on": c == main}
-             for c in found.get("order") or list(versions)]
-    options = [("", "Nothing")]
-    for code in found.get("order") or []:
-        if code != main:
-            options.append(("v:" + code, lyrics.SCRIPT_NAMES.get(code, code)))
-    spelt = found.get("spell")
-    if spelt and main == "Latn" and spelt not in (found.get("order") or []):
-        options.append(("v:" + spelt, lyrics.SCRIPT_NAMES.get(spelt, spelt) + " — spelt out"))
-    if main != "Latn" and "Latn" not in versions:
-        options.append(("pron", "How it's said (in English letters)"))
-    unders = [{"value": v, "text": t, "on": v == under} for v, t in options]
-    tr = [{"value": "tr:" + c, "text": n, "on": under == "tr:" + c}
-          for c, n in lyrics.TRANSLATE_TO if c != found.get("lang")]
-    return _ok({"shows": shows, "unders": unders, "translations": tr})
 
 
 def lyrics_sub(found, main, under):
@@ -1709,15 +1391,6 @@ def lyrics_sub(found, main, under):
 
 
 # ------------------------------------------------------------------ taste ---
-def taste_state():
-    t = taste()
-    return _ok({"onboarded": t.state.get("onboarded"), "seeds": t.state.get("seeds"),
-                "prefs": t.state.get("prefs"), "feed_age": t.feed_age()})
-
-
-def taste_options():
-    from app.core import taste as taste_core
-    return _ok({"languages": [list(x) for x in taste_core.LANGUAGES], "genres": list(taste_core.GENRES)})
 
 
 def set_seeds(languages, genres, artists):
@@ -1743,78 +1416,6 @@ def set_seeds(languages, genres, artists):
 def skip_onboarding():
     taste().skip_onboarding()
     return _ok(True)
-
-
-def taste_reset():
-    taste().reset()
-    return _ok(True)
-
-
-def set_taste_pref(key, value):
-    t = taste()
-    t.state["prefs"][key] = _j(value)
-    t.save()
-    return _ok(True)
-
-
-def _followers(text):
-    """1.2M / 340K / 2,345 subscribers (or monthly audience) in a subtitle, as a number; None if it doesn't say."""
-    import re
-    m = re.search(r"([\d.,]+)\s*([KMB])?\s*(subscribers|monthly audience|monthly listeners|followers)", text or "", re.I)
-    if not m:
-        return None
-    n = float(m.group(1).replace(",", ""))
-    return int(n * {"K": 1e3, "M": 1e6, "B": 1e9}.get((m.group(2) or "").upper(), 1))
-
-
-def onboarding_artists(queries, language, region="IN", searched=False):
-    """Artists for the taste picks. `searched`: what was typed in its search box -- those artists, best match
-    first, only leaving out tiny channels (the "71 subscribers" namesakes). Otherwise: the artists the given
-    searches (a language, a genre) find, with a real following (50K+), biggest first; no `queries`: the
-    country's top artists chart. One search per call, artists only (one request), so the picker asks for each
-    on its own and shows them as they come."""
-    from concurrent.futures import ThreadPoolExecutor
-    from app.core import ytmusic
-
-    def one(q):
-        try:
-            return ytmusic.search_artists(q)
-        except Exception:   # noqa: BLE001 -- the rest still come
-            return []
-
-    def work():
-        qs = _j(queries) if isinstance(queries, str) else (queries or [])
-        out, seen = [], set()
-
-        def add(a, lang, least):
-            bid = a.get("browse_id") or a.get("id")
-            n = _followers(a.get("subtitle"))
-            if bid in seen or (n is not None and n < least) or (n is None and least > 1000):
-                return
-            seen.add(bid)
-            out.append(dict(a, language=lang or None, followers=n))
-        if searched:
-            for q in qs[:1]:
-                for a in one(q):
-                    add(a, language, 1000)
-            return out                                  # as YouTube Music ranks them: the best match first
-        if qs:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for found in pool.map(one, qs):
-                    for a in found:
-                        add(a, language, 50000)
-        else:
-            try:
-                for sh in ytmusic.charts(region or "IN"):
-                    if "artist" in (sh.get("title") or "").lower():
-                        for a in sh["items"]:
-                            if a.get("kind") == "artist":
-                                add(a, None, 0)
-            except Exception:   # noqa: BLE001
-                pass
-        out.sort(key=lambda a: -(a.get("followers") or 0))
-        return out
-    return _call(work)
 
 
 def log(track, kind):
@@ -1908,11 +1509,6 @@ def is_saved(item):
     return _ok(music_library.is_saved(_j(item)))
 
 
-def saved_ids():
-    from app.utils import music_library
-    return _ok([x["id"] for k in music_library.KINDS for x in music_library.saved(k)])
-
-
 def toggle_saved(item):
     from app.utils import music_library
     it = _j(item)
@@ -1970,47 +1566,6 @@ def delete_playlist(pid):
 
 
 _import = {}
-
-
-def import_playlist(text, name="", api_base=""):
-    """Imports a playlist from a link or a list of songs (the desktop's
-    ImportSheet), in the background; import_status() tells how it's going."""
-    from app.core import playlist_import
-    from app.utils import music_library
-    if api_base:
-        os.environ["AWESOME_MUSIC_API"] = api_base
-    _import.clear()
-    _import.update(state="busy", done=0, total=0, note="Reading the playlist...")
-
-    def work():
-        try:
-            found = playlist_import.read(text)
-            tracks = list(found.get("tracks") or [])
-            if tracks:
-                _import.update(total=len(tracks), note="Finding the songs...")
-                tracks = playlist_import.prefer_songs(tracks, found.get("songs"), lambda done, total: _import.update(
-                    done=done, total=total, note="Finding the songs... %d of %d" % (done, total)))
-            found["tracks"] = tracks
-            if found.get("items"):
-                total = len(found["items"])
-                _import.update(total=total, note="Finding %d songs..." % total)
-
-                def progress(done, total):
-                    _import.update(done=done, total=total, note="Finding songs... %d of %d" % (done, total))
-                tracks += [m for m in playlist_import.match(found["items"], progress) if m]
-            if not tracks:
-                raise playlist_import.ImportError_("None of its songs could be found.")
-            missing = len(found.get("items") or []) - (len(tracks) - len(found.get("tracks") or []))
-            pl = music_library.create_playlist((name or "").strip() or found["title"], tracks,
-                                               source=found["source"], artwork=tracks[0].get("artwork"))
-            _import.update(state="done", playlist=pl, note="%d songs imported%s%s." % (
-                len(tracks), (", %d couldn't be found" % missing) if missing > 0 else "",
-                " -- Spotify showed only its first 100 songs" if found.get("short") else ""))
-        except Exception as e:   # noqa: BLE001
-            from app.core import music_sources as ms
-            _import.update(state="failed", note=ms.friendly(e))
-    threading.Thread(target=work, daemon=True, name="music-import").start()
-    return _ok(True)
 
 
 def import_liked(items, source, link=""):
@@ -2147,16 +1702,6 @@ def mine(q):
     return _ok([t for _s, t in scored[:4]])
 
 
-def artist_names(text):
-    """The artists of a song's "A, B & C feat. D" line, each once."""
-    import re
-    names = []
-    for n in re.split(r"\s*(?:,|&|\band\b|\bfeat\.?|\bft\.|\bwith\b)\s*", text or "", flags=re.I):
-        if n.strip() and n.strip().lower() not in [m.lower() for m in names]:
-            names.append(n.strip())
-    return _ok(names)
-
-
 def find(kind, q):
     """The first artist or album YouTube Music has for `q` (opening an
     artist or album a song doesn't link to), or None."""
@@ -2173,23 +1718,6 @@ def ping():
 
 
 # ------------------------------------------------------------------ sync ---
-def sync_prepare(app_docs):
-    """What changed here since the last sync (library_sync.prepare); "first" when this phone has never
-    synced -- then the app pulls the server's library in before sending its own on top."""
-    from app.core import library_sync
-
-    return _call(lambda: library_sync.prepare(taste(), _j(app_docs) or {}))
-
-
-def sync_apply(docs, rev):
-    from app.core import library_sync
-    return _call(lambda: library_sync.apply(taste(), _j(docs) or [], rev))
-
-
-def sync_forget():
-    from app.core import library_sync
-    library_sync.forget()
-    return _ok(True)
 
 
 def set_playlist_public(pid, on):

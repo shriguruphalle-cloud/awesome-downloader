@@ -291,14 +291,6 @@ def search_songs(query):
     return [t for t in _songs_from(_post("search", {"query": query, "params": FILTERS["songs"]})) if t]
 
 
-def search_artists(query):
-    """Only the artists a search finds -- one request, not search()'s four (the taste picker's searches)."""
-    query = (query or "").strip()
-    if not query:
-        return []
-    return _rows_from(_post("search", {"query": query, "params": FILTERS["artists"]}), _artist_from_row)
-
-
 def _rows_from(data, make):
     out = []
     for shelf in _walk(data, "musicShelfRenderer"):

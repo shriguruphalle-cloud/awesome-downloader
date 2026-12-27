@@ -23,7 +23,6 @@ logger = get_logger("playlist_import")
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/140.0.0.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"}
-SOURCES = ("Spotify", "Apple Music", "YouTube Music", "YouTube", "A list or CSV")
 
 
 class ImportError_(Exception):

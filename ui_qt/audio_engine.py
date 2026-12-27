@@ -1074,27 +1074,3 @@ def loudness(path):
         return None
     found = _LUFS.findall(err.decode("utf-8", "replace"))
     return float(found[-1]) if found else None
-
-
-def waveform(path, bars=160):
-    """The song's loudness in `bars` steps (0..1). Blocking (a quick FFmpeg
-    pass at a low rate)."""
-    try:
-        out = subprocess.run([_ffmpeg(), "-nostdin", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "4000",
-                              "-f", "s16le", "pipe:1"], capture_output=True, timeout=60,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except Exception:   # noqa: BLE001
-        return []
-    a = array("h")
-    a.frombytes(out[:len(out) - len(out) % 2])
-    if not a:
-        return []
-    step = max(1, len(a) // bars)
-    peaks = []
-    for i in range(0, step * bars, step):
-        seg = a[i:i + step]
-        if not seg:
-            break
-        peaks.append(max(max(seg), -min(seg)))
-    top = max(peaks) or 1
-    return [round(p / top, 3) for p in peaks]

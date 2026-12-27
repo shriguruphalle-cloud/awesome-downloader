@@ -73,36 +73,11 @@ check(lyrics._result(mislabelled, "A", "S", 300)["synced"], "lyrics that fit the
 print("lyrics timed past the song's end are shown as plain words, not out of sync")
 
 # ---- Hindi in two scripts ------------------------------------------------------------
-check(lyrics.script_of("मेरा दिल") == "hi" and lyrics.script_of("Mera dil") == "en", "scripts told apart wrong")
 spelt = {"मेरा दिल": "Mera dil", "समझना": "Samajhna", "ज़िंदगी": "Zindagi", "जानता है": "Jaanta hai",
          "नहीं में": "Nahi mein", "मोहब्बत": "Mohabbat", "क़दम": "Qadam", "दिलबर": "Dilbar"}
 for deva, roman in spelt.items():
     check(lyrics.romanize(deva) == roman, "spelt out %r as %r, want %r" % (deva, lyrics.romanize(deva), roman))
 print("Devanagari is spelt out in Roman letters the way Hindi is usually typed")
-
-lyrics._cache.clear()
-
-
-def two_scripts(path, params):
-    if path == "get":
-        return {"artistName": "Test Gayak", "trackName": "Test Geet", "duration": 180,
-                "syncedLyrics": "[00:01.00] बनाई हुई पहली पंक्ति\n[00:04.00] बनाई हुई दूसरी पंक्ति"}
-    return [{"artistName": "Test Gayak", "trackName": "Test Geet", "duration": 181,
-             "syncedLyrics": "[00:01.00] Banayi hui pehli line\n[00:04.00] Banayi hui doosri line"}]
-
-
-lyrics._get = two_scripts
-both = lyrics.find_all({"id": "h1", "title": "Test Gayak - Test Geet", "artist": "", "duration": 180})
-check(both["hi"] and both["en"] and both["default"] == "hi", "both scripts weren't kept: %r" % both)
-check(lyrics.script_of(both["hi"]["lines"][0][1]) == "hi" and both["en"]["lines"][0][1].startswith("Banayi"),
-      "the two versions are mixed up: %r" % both)
-lyrics._cache.clear()
-lyrics._get = lambda path, params: ({"artistName": "Test Gayak", "trackName": "Test Geet", "duration": 180,
-                                     "syncedLyrics": "[00:01.00] मेरा दिल"} if path == "get" else [])
-only = lyrics.find_all({"id": "h2", "title": "Test Gayak - Test Geet", "artist": "", "duration": 180})
-check(only["en"] and only["en"]["lines"][0][1] == "Mera dil" and only["en"].get("spelt_out"),
-      "with only Devanagari, no Roman version was spelt out: %r" % only["en"])
-print("a Hindi song's words come in Devanagari and in Roman letters (spelt out when LRCLIB has only one)")
 
 # the highlight keeps pace with the words, not the pause after them
 paced = [(0, "Four short made up words"), (20000, "Next")]

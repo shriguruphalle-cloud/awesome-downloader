@@ -31,18 +31,13 @@ from PySide6.QtGui import (
 TEXT = QColor(255, 255, 255)
 TEXT_2 = QColor(255, 255, 255, 190)     # 75 % -- secondary lines
 TEXT_3 = QColor(255, 255, 255, 135)     # 53 % -- labels, numbers, times
-HAIR = QColor(255, 255, 255, 26)
 HOVER = QColor(255, 255, 255, 20)
 CURRENT = QColor(255, 255, 255, 34)
 
-RAIL_BG = QColor("#101116")
 RAIL_TEXT = QColor("#e9eaef")
 RAIL_MUTED = QColor("#9a9eab")
-RAIL_LABEL = QColor("#5d6170")
-RAIL_FIELD = QColor("#1b1d24")
 
 RAIL_W = 224
-BAR_H = 78
 ROW_H = 50
 TILE_MIN, TILE_MAX = 148, 196
 GUTTER = 36          # a page's side margin

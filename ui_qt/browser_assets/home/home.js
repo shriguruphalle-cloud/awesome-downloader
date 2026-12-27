@@ -1034,11 +1034,6 @@ void main() {
       if (live) { if (animateOn()) startLive(); else if (liveRaf) { cancelAnimationFrame(liveRaf); liveRaf = 0; } }
     } else if (msg.type === 'np') {
       renderPlayer(msg.media || null);
-    } else if (msg.type === 'replay' && !still) {
-      // Shown again (a new tab): the column rises in once more.
-      body.classList.remove('ready');
-      void body.offsetWidth;
-      body.classList.add('ready');
     }
   });
 

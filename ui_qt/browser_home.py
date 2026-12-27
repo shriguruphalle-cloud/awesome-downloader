@@ -48,7 +48,6 @@ WALL_DIR = os.path.join(config.APPDATA_DIR, "home")
 # rest are still, layered for the parallax. "pic:<file>" is a picture of
 # one's own, any number of which can be kept.
 SCENES = ("silk", "borealis", "liquid", "glow", "aurora", "peaks", "dunes", "ocean", "nebula")
-WALLPAPERS = SCENES
 DEFAULT_WALLPAPER = "silk"
 PIC_PREFIX = "pic:"
 TILE_LIMIT = 12
@@ -353,11 +352,6 @@ class HomeView(QObject):
         """The moving wallpaper stops while the window isn't the one in use."""
         if self.view is not None and self._loaded:
             self.view.post_json({"type": "active", "on": bool(active)})
-
-    def replay(self):
-        """The rise-in animation once more (a new tab was opened)."""
-        if self.view is not None and self._loaded:
-            self.view.post_json({"type": "replay"})
 
     # ---- state ----
     def apply_theme(self):

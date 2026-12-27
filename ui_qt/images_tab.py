@@ -26,7 +26,6 @@ from .widgets.button import Button
 
 logger = get_logger("images_tab")
 
-_GRID_COLUMNS = 4          # only for the empty state's span
 _TILE_MIN = 168            # tiles are at least this wide; the grid fills the row
 _TILE_GAP = 12
 _TILE_RATIO = 1.25         # 4:5 portrait, the shape of most social posts
@@ -816,11 +815,6 @@ class ImagesTab(QWidget):
     def _select_none(self):
         for tile in self.tiles:
             tile.setChecked(False)
-
-    @property
-    def checkboxes(self):
-        """The tiles, under the name the rest of the tab (and 2.4) used."""
-        return self.tiles
 
     def _update_selection_label(self):
         n = sum(1 for tile in self.tiles if tile.isChecked())

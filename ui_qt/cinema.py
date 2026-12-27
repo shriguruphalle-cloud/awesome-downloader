@@ -49,49 +49,6 @@ _BLUR_DIVISOR = 14
 # The site's saturate(1.8): how much richer the lights are through glass.
 _FROST_SATURATION = 1.8
 
-# The light rig -- the Sapphire palette's, kept here as the reference the
-# others in palettes.py were drawn against; render_backdrop() reads the
-# current palette's. Positions and sizes are fractions of the window, as the
-# site's CSS radial gradients are fractions of the viewport, so the
-# composition holds at any size.
-#   glow: (rgb, peak alpha 0-1, centre (x, y), radii (x, y), fades out at)
-_RIG = {
-    True: {  # night
-        # A lit ocean-navy. 2.5's first cut used the website's near-black
-        # #050A18, which on a desktop window read as simply dark rather than
-        # blue; this keeps the same hue family with light in it.
-        "base": (16, 28, 62),
-        # The site's three lights, a third brighter: a desktop window is far
-        # smaller than the browser viewport they were tuned on, so less of
-        # each glow is ever in view.
-        "glows": (
-            ((56, 189, 248), 0.30, (0.50, -0.08), (0.95, 0.66), 0.62),
-            ((129, 140, 248), 0.28, (0.90, 0.22), (0.72, 0.58), 0.62),
-            ((14, 165, 233), 0.22, (0.04, 0.74), (0.82, 0.62), 0.64),
-            ((6, 12, 32), 0.45, (0.50, 1.20), (1.20, 0.60), 0.66),
-        ),
-        # (line rgb, alpha 0-1, spacing px)
-        "grid": ((255, 255, 255), 0.05, 68),
-        "dither": 3,
-    },
-    False: {  # pearl
-        # A mid-tone pearl, not paper white: 2.5's first light theme was a
-        # near-white field under near-white glass, which read as glare with
-        # nothing separating one surface from the next. Blue-grey with a lilac
-        # cast, the same sky and indigo lights, a faint warm light low on the
-        # left (the colour play that makes pearl pearl), and a shade settling
-        # toward the bottom so the window has depth rather than a flat wash.
-        "base": (184, 197, 224),
-        "glows": (
-            ((104, 168, 246), 0.42, (0.50, -0.10), (0.92, 0.62), 0.62),
-            ((160, 146, 244), 0.36, (0.92, 0.22), (0.72, 0.58), 0.62),
-            ((244, 184, 168), 0.24, (0.02, 0.88), (0.78, 0.58), 0.64),
-            ((120, 136, 178), 0.34, (0.50, 1.20), (1.20, 0.62), 0.66),
-        ),
-        "grid": ((30, 50, 100), 0.05, 68),
-        "dither": 2,
-    },
-}
 # The grid's fade: an ellipse centred on the top edge, strongest there. The
 # site's own mask (125% x 95%, gone by 78%) left it showing only in a band
 # under the title bar on a desktop window (reported: "only visible at the

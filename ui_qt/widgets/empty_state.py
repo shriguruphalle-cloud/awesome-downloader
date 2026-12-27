@@ -5,7 +5,7 @@ otherwise blank tab, which reads as "something failed to load". A centred
 composition with a title reads as "nothing here yet, and here is what to do".
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import cinema, nora_icons, theme
@@ -54,71 +54,8 @@ class _Glyph(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         r = s * 0.20
-        if not nora_icons.draw(p, {"torrent": "magnet"}.get(self._kind, self._kind),
-                               QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), ink):
-            getattr(self, "_draw_" + self._kind, self._draw_download)(p, c, s * 0.17)
+        nora_icons.draw(p, {"torrent": "magnet"}.get(self._kind, self._kind), QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), ink)
         p.end()
-
-    @staticmethod
-    def _draw_music(p, c, r):
-        """Two notes on a beam."""
-        from PySide6.QtCore import QPointF as P
-        x, y = c.x(), c.y()
-        p.drawLine(P(x - .55 * r, y + .75 * r), P(x - .55 * r, y - .85 * r))
-        p.drawLine(P(x - .55 * r, y - .85 * r), P(x + .95 * r, y - 1.15 * r))
-        p.drawLine(P(x + .95 * r, y - 1.15 * r), P(x + .95 * r, y + .55 * r))
-        p.drawEllipse(P(x - .9 * r, y + .8 * r), .38 * r, .3 * r)
-        p.drawEllipse(P(x + .6 * r, y + .6 * r), .38 * r, .3 * r)
-
-    @staticmethod
-    def _draw_download(p, c, r):
-        p.drawLine(QPointF(c.x(), c.y() - r * 1.1), QPointF(c.x(), c.y() + r * 0.45))
-        head = QPainterPath()
-        head.moveTo(c.x() - r * 0.62, c.y() - r * 0.15)
-        head.lineTo(c.x(), c.y() + r * 0.47)
-        head.lineTo(c.x() + r * 0.62, c.y() - r * 0.15)
-        p.drawPath(head)
-        p.drawLine(QPointF(c.x() - r * 1.05, c.y() + r * 1.1), QPointF(c.x() + r * 1.05, c.y() + r * 1.1))
-
-    @staticmethod
-    def _draw_history(p, c, r):
-        p.drawEllipse(c, r * 1.2, r * 1.2)
-        p.drawLine(c, QPointF(c.x(), c.y() - r * 0.72))
-        p.drawLine(c, QPointF(c.x() + r * 0.55, c.y() + r * 0.32))
-
-    @staticmethod
-    def _draw_torrent(p, c, r):
-        # A magnet: a U with two capped poles.
-        path = QPainterPath()
-        path.moveTo(c.x() - r * 0.95, c.y() - r * 1.0)
-        path.lineTo(c.x() - r * 0.95, c.y() + r * 0.1)
-        path.arcTo(QRectF(c.x() - r * 0.95, c.y() - r * 0.85, r * 1.9, r * 1.9), 180, 180)
-        path.lineTo(c.x() + r * 0.95, c.y() - r * 1.0)
-        p.drawPath(path)
-        p.drawLine(QPointF(c.x() - r * 1.3, c.y() - r * 0.45), QPointF(c.x() - r * 0.6, c.y() - r * 0.45))
-        p.drawLine(QPointF(c.x() + r * 0.6, c.y() - r * 0.45), QPointF(c.x() + r * 1.3, c.y() - r * 0.45))
-
-    @staticmethod
-    def _draw_images(p, c, r):
-        frame = QRectF(c.x() - r * 1.2, c.y() - r * 0.95, r * 2.4, r * 1.9)
-        p.drawRoundedRect(frame, r * 0.3, r * 0.3)
-        hills = QPainterPath()
-        hills.moveTo(frame.left() + r * 0.2, frame.bottom() - r * 0.25)
-        hills.lineTo(c.x() - r * 0.25, c.y() - r * 0.05)
-        hills.lineTo(c.x() + r * 0.3, c.y() + r * 0.5)
-        hills.lineTo(c.x() + r * 0.62, c.y() + r * 0.2)
-        hills.lineTo(frame.right() - r * 0.2, frame.bottom() - r * 0.25)
-        p.drawPath(hills)
-        p.drawEllipse(QPointF(c.x() + r * 0.55, c.y() - r * 0.4), r * 0.18, r * 0.18)
-
-    @staticmethod
-    def _draw_link(p, c, r):
-        for sign in (-1, 1):
-            p.save()
-            p.translate(c.x() + sign * r * 0.42, c.y() - sign * r * 0.42)
-            p.rotate(-45)
-            p.drawRoundedRect(QRectF(-r * 0.95, -r * 0.42, r * 1.9, r * 0.84), r * 0.42, r * 0.42)
-            p.restore()
 
 
 class EmptyState(QWidget):

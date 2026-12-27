@@ -61,15 +61,6 @@ def add_entry(kind, title, file_path, folder_path, size_bytes=0):
             logger.exception("download_history listener failed")
 
 
-def remove_entry(index):
-    """Removes just this one entry from the history list -- never touches
-    the actual downloaded file, only the history.json record of it."""
-    entries = load()
-    if 0 <= index < len(entries):
-        entries.pop(index)
-        _save(entries)
-
-
 def remove_entries(indices):
     """Removes several entries at once (History's multi-select). Indices
     are positions in load()'s list. Files are not touched here."""
@@ -133,7 +124,7 @@ def correct_torrent_times():
 
 def clear_all():
     """Wipes every history entry -- same file-safety guarantee as
-    remove_entry (metadata only, no files touched)."""
+    remove_entries (metadata only, no files touched)."""
     _save([])
 
 

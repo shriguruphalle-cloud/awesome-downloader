@@ -10,7 +10,7 @@ and a candidate is only accepted when its length is within a few seconds of
 the song being played -- a wrong song's words are worse than none.
 
 A Hindi song's words come in two scripts: Devanagari, and Roman letters the
-way they're usually typed ("Hinglish"). find_all() keeps one of each when
+way they're usually typed ("Hinglish"). find_versions() keeps one of each when
 LRCLIB has both; with only Devanagari, the Roman version is spelt out from
 it (romanize) so either can be shown.
 """
@@ -121,15 +121,6 @@ def find(track):
     return result
 
 
-def script_of(text):
-    """"hi" for Devanagari text, "en" for text in Roman letters."""
-    letters = [c for c in text or "" if c.isalpha()]
-    if not letters:
-        return "en"
-    deva = sum(1 for c in letters if "\u0900" <= c <= "\u097f")
-    return "hi" if deva / len(letters) >= 0.3 else "en"
-
-
 def _result(rec, artist, song, duration=0):
     lines = parse_lrc(rec.get("syncedLyrics") or "")
     plain = rec.get("plainLyrics") or ""
@@ -140,46 +131,6 @@ def _result(rec, artist, song, duration=0):
         lines = []
     return {"lines": lines, "plain": plain, "synced": bool(lines),
             "name": "%s – %s" % (rec.get("artistName") or artist, rec.get("trackName") or song)}
-
-
-def find_all(track):
-    """{"hi": result or None, "en": result or None, "default": "hi" | "en"} --
-    the song's words in Devanagari and in Roman letters, as far as LRCLIB
-    has them (a Roman version is spelt out from the Devanagari one when it
-    has only that). Blocking; cached for the session."""
-    key = ("all", track.get("id"))
-    if key in _cache:
-        return _cache[key]
-    artist, song = clean_title(track.get("title", ""), track.get("artist", ""))
-    duration = int(track.get("duration") or 0)
-    found = {"hi": None, "en": None}
-    try:
-        cands = []
-        if artist and song:
-            params = {"artist_name": artist, "track_name": song}
-            if duration:
-                params["duration"] = duration
-            rec = _get("get", params)
-            if _usable(rec, duration):
-                cands.append(rec)
-        cands += [c for c in (_get("search", {"q": ("%s %s" % (artist, song)).strip()}) or [])
-                  if _usable(c, duration)]
-        for rec in cands:
-            text = rec.get("syncedLyrics") or rec.get("plainLyrics") or ""
-            kind = script_of(text)
-            have = found[kind]
-            # synced beats plain; otherwise the first (the closest match) stays
-            res = _result(rec, artist, song, duration)
-            if have is None or (not have["synced"] and res["synced"]):
-                found[kind] = res
-    except Exception:   # noqa: BLE001 -- no lyrics is a fine answer
-        logger.info("Lyrics lookup failed for %s", track.get("title"), exc_info=True)
-    default = "hi" if found["hi"] else "en"
-    if found["hi"] and not found["en"]:
-        found["en"] = romanize_result(found["hi"])
-    out = {"hi": found["hi"], "en": found["en"], "default": default}
-    _cache[key] = out
-    return out
 
 
 # ---------------------------------------------------- Devanagari -> Roman --

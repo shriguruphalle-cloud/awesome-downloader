@@ -131,16 +131,6 @@ class TorrentManager:
                     break
         return out
 
-    @classmethod
-    def missing_files(cls, ti, save_path, priorities=None, limit=200):
-        """The wanted files of `ti` that aren't under `save_path` (the first
-        `limit` of them, which is plenty to tell)."""
-        try:
-            return cls._absent(ti, save_path, cls._wanted(ti, priorities), limit)
-        except Exception:   # noqa: BLE001
-            logger.exception("Couldn't list a torrent's files")
-            return []
-
     def _lost_at_rest(self, params):
         """What a saved torrent had written that is no longer there."""
         try:
