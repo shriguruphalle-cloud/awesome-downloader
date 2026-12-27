@@ -7,7 +7,7 @@ dropping from the button that opened it, a progress bar that eases rather
 than jumps) -- not to decorate. 120-220 ms reads as responsive; anything
 longer starts to read as waiting.
 """
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QObject, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QObject, QTimer, QVariantAnimation
 
 _reduce = False
 
@@ -25,6 +25,16 @@ def reduced():
     return _reduce
 
 
+# What each running animation calls. Kept here and not in the animation: a callback often holds the owner, and when
+# it was the last thing that did (a panel closed while still fading in), the owner was deleted from inside the
+# animation's own destructor -- and deleted the animation, its child, a second time. The app died on the spot.
+_running = {}
+
+
+def _let_go(key):
+    QTimer.singleShot(0, lambda: _running.pop(key, None))
+
+
 def tween(owner, start, end, ms, on_value, on_done=None, curve=QEasingCurve.Type.OutCubic):
     """Calls on_value(v) for v running start -> end over `ms`, then on_done().
     With reduced motion it jumps straight to the end. Returns the animation
@@ -39,9 +49,21 @@ def tween(owner, start, end, ms, on_value, on_done=None, curve=QEasingCurve.Type
     anim.setEndValue(float(end))
     anim.setDuration(int(ms))
     anim.setEasingCurve(QEasingCurve(curve))
-    anim.valueChanged.connect(lambda v: on_value(float(v)))
-    if on_done:
-        anim.finished.connect(on_done)
+    key = object()
+    _running[key] = (on_value, on_done)
+
+    def step(v):
+        calls = _running.get(key)
+        if calls:
+            calls[0](float(v))
+
+    def finished():
+        calls = _running.get(key)
+        if calls and calls[1]:
+            calls[1]()
+    anim.valueChanged.connect(step)
+    anim.finished.connect(finished)
+    anim.destroyed.connect(lambda *_: _let_go(key))     # however it ends, once it has
     anim.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
     return anim
 

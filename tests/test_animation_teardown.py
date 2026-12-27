@@ -72,4 +72,22 @@ for _ in range(30):
     pump(3)
 
 check(True, "")
+# An animation can be the last thing holding its owner (a panel closed while it was still fading in: only the
+# fade's own callback refers to it). Letting go of the owner inside the animation's destructor deleted the
+# animation twice, and the app died -- closing the Updates panel on a busy PC did it nearly every time.
+def closed_mid_fade():
+    panel = QWidget()
+    seen = []
+    motion.tween(panel, 0.0, 1.0, 40, lambda v: (panel.setWindowOpacity(1.0), seen.append(v)))
+
+
+import time  # noqa: E402
+for round_ in range(20):
+    closed_mid_fade()
+end = time.monotonic() + 0.6
+while time.monotonic() < end:
+    app.processEvents()
+check(not motion._running, "finished animations still hold their owners: %d" % len(motion._running))
+print("a panel closed while it fades in is let go of safely")
+
 print("\nANIMATION TEARDOWN OK")
