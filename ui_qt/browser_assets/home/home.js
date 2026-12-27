@@ -290,9 +290,20 @@
       return out;
     },
   };
+  // The three that can be played (games.js) stand on this: a dark field with
+  // the palette's lights low in it, so the glass has something to be lit by.
+  const GAMES = ['quartz', 'comet', 'raincatcher'];
+  function gameField(w, h, d, pal) {
+    const [c, x] = canvas(w, h, d);
+    x.fillStyle = rgba(pal.dark ? mix(pal.base, [4, 7, 18], .3) : [10, 16, 36], 1); x.fillRect(0, 0, w, h);
+    for (const g of pal.glows) rigGlow(x, w, h, g[0], Math.min(.42, g[1] * 1.5), g[2], g[3], g[4]);
+    rigGlow(x, w, h, pal.glows[0][0], .20, [.5, 1.02], [.75, .42], 1);
+    return [[c, .12]];
+  }
   const STILLS = ['glow', 'aurora', 'peaks', 'dunes', 'ocean', 'nebula'];
   const NAMES = { silk: 'Silk', borealis: 'Borealis', liquid: 'Liquid', glow: 'Glow', aurora: 'Aurora',
-                  peaks: 'Peaks', dunes: 'Dunes', ocean: 'Ocean', nebula: 'Nebula' };
+                  peaks: 'Peaks', dunes: 'Dunes', ocean: 'Ocean', nebula: 'Nebula',
+                  quartz: 'Quartz', comet: 'Comet', raincatcher: 'Raincatcher' };
 
   // ------------------------------------------------------------ live scenes
   // Three wallpapers that move: one fragment shader each, on one canvas.
@@ -489,7 +500,7 @@ void main() {
     if (animateOn()) liveRaf = requestAnimationFrame(liveTick);
   }
 
-  const SCENES = [...LIVE, ...STILLS];
+  const SCENES = [...GAMES, ...LIVE, ...STILLS];
   // Scenes that keep the page's own light or dark colours; every other one
   // (and a picture) is a dark scene the page's text sits on in white.
   const THEMED = ['silk', 'liquid', 'glow'];
@@ -499,6 +510,58 @@ void main() {
     const w = state && state.wallpaper;
     if (typeof w === 'string' && w.startsWith('pic:') && state.custom) return 'custom';
     return SCENES.includes(w) ? w : 'silk';
+  }
+
+  // ---------------------------------------------------------------- games
+  // games.js is fetched the first time a game is on the page.
+  let gamesReady = null, wantPlay = null;
+  function withGames(fn) {
+    gamesReady = gamesReady || new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = 'games.js'; s.onload = () => ok(window.AWDGames); s.onerror = no;
+      document.head.appendChild(s);
+    });
+    gamesReady.then(fn, () => { gamesReady = null; });
+  }
+  const gameHost = {
+    canStart: () => {
+      const a = document.activeElement;
+      return (!a || a === body) && sheet.hidden && menu.hidden && wrap.hidden && enginesBox.hidden;
+    },
+    best: (name) => (state.scores && state.scores[name]) || 0,
+    onScore: (name, value) => { state.scores = { ...(state.scores || {}), [name]: value }; post({ type: 'score', game: name, value }); },
+    onPlay: (on) => post({ type: 'playing', on }),
+  };
+  function syncGame() {
+    const name = wallpaperName();
+    body.classList.toggle('snowy', GAMES.includes(name));
+    if (GAMES.includes(name)) {
+      withGames((g) => {
+        if (wallpaperName() !== name) return;
+        g.setMoving(!!state.options.animate && !still);
+        g.setActive(windowActive);
+        g.show(name, gameHost);
+        if (wantPlay === name) { wantPlay = null; g.play(); }
+      });
+    } else if (window.AWDGames) window.AWDGames.show(null);
+  }
+  function startGame(name) {
+    if (wallpaperName() === name && window.AWDGames) { window.AWDGames.play(); return; }
+    wantPlay = name;
+    post({ type: 'set', key: 'home_wallpaper', value: name });
+  }
+  function renderGames() {
+    const bar = $('#games'), cur = wallpaperName();
+    bar.hidden = !state.options.games;
+    if (bar.hidden) return;
+    bar.textContent = '';
+    for (const name of GAMES) {
+      const b = el('button', name === cur ? 'on' : '', NAMES[name]);
+      b.type = 'button'; b.title = `Play ${NAMES[name]}`;
+      b.addEventListener('click', () => startGame(name));
+      bar.appendChild(b);
+    }
+    if (GAMES.includes(cur)) bar.appendChild(el('span', 'hint', 'press an arrow key to play'));
   }
 
   // The page sits under the app's title bar and the browser's bars. The
@@ -551,7 +614,9 @@ void main() {
     const old = [...box.children];
     stopLive();
     let made;
-    if (LIVE.includes(name)) {
+    if (GAMES.includes(name)) {
+      made = gameField(w, h, 1, state.rig);
+    } else if (LIVE.includes(name)) {
       const k = 0.5;                       // half size: a soft field loses nothing
       live = liveRenderer(name, Math.round(w * k), Math.round(h * k));
       if (live) {
@@ -924,12 +989,22 @@ void main() {
     return shot;
   }
   function renderSheet() {
-    const box = $('#walls');
+    const box = $('#walls'), plays = $('#play-walls');
     box.textContent = '';
     const cur = state.wallpaper;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const tw = 106, tht = 62;
-    for (const name of SCENES) {
+    withGames((g) => {
+      plays.textContent = '';
+      for (const name of GAMES) {
+        const wp = el('div', 'wp' + (name === state.wallpaper ? ' on' : '')), th = el('div', 'th');
+        th.appendChild(g.thumb(name, tw, tht, dpr));
+        wp.appendChild(th); wp.appendChild(el('span', 'nm', NAMES[name]));
+        wp.addEventListener('click', () => post({ type: 'set', key: 'home_wallpaper', value: name }));
+        plays.appendChild(wp);
+      }
+    });
+    for (const name of [...LIVE, ...STILLS]) {
       const wp = el('div', 'wp' + (name === wallpaperName() && cur === name ? ' on' : ''));
       const th = el('div', 'th');
       if (LIVE.includes(name)) {
@@ -969,6 +1044,8 @@ void main() {
     add.addEventListener('click', () => post({ type: 'pick-picture' }));
     pics.appendChild(add);
     const opt = state.options;
+    $('#opt-search').checked = !!opt.search;
+    $('#opt-games').checked = !!opt.games;
     $('#opt-animate').checked = !!opt.animate;
     $('#opt-animate').closest('label').classList.toggle('off', !!opt.reduceMotion);
     $('#opt-parallax').checked = !!opt.parallax;
@@ -976,11 +1053,16 @@ void main() {
     $('#opt-suggestions').checked = !!opt.suggestions;
     $('#opt-recent').checked = !!opt.recent;
   }
-  for (const [id, key] of [['opt-animate', 'home_animate'], ['opt-parallax', 'home_parallax'],
+  for (const [id, key] of [['opt-search', 'home_search'], ['opt-games', 'home_games'], ['opt-animate', 'home_animate'], ['opt-parallax', 'home_parallax'],
                            ['opt-suggestions', 'home_suggestions'], ['opt-recent', 'home_recent']]) {
     $('#' + id).addEventListener('change', (e) => post({ type: 'set', key, value: e.target.checked }));
   }
-  $('#customize').addEventListener('click', () => {
+  $('#search-toggle').addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    post({ type: 'set', key: 'home_search', value: !state.options.search });
+  });
+  $('#customize').addEventListener('click', (e) => {
+    e.currentTarget.blur();         // so an arrow key plays, once the sheet is shut
     if (!sheet.hidden) { sheet.hidden = true; return; }
     renderSheet();
     sheet.hidden = false;
@@ -1007,14 +1089,18 @@ void main() {
     setKicker();
     renderTiles();
     renderRecent();
+    renderGames();
+    body.classList.toggle('no-search', !state.options.search);
+    const eye = state.options.search ? 'Hide the search bar' : 'Show the search bar';
+    $('#search-toggle').title = eye; $('#search-toggle').setAttribute('aria-label', eye);
     paintWall(false);
+    syncGame();
     if (live) { live.colors(state.rig); if (animateOn()) startLive(); else { if (liveRaf) cancelAnimationFrame(liveRaf); liveRaf = 0; live.draw(liveClock); } }
     if (!sheet.hidden) renderSheet();
     if (!parallaxOn()) { cx = cy = 0; placeLayers(false); }
   }
 
-  window.chrome && window.chrome.webview && window.chrome.webview.addEventListener('message', (e) => {
-    const msg = e.data || {};
+  function onMessage(msg) {
     if (msg.type === 'state') {
       const first = !state;
       state = msg;
@@ -1031,11 +1117,15 @@ void main() {
       paintWall(true);
     } else if (msg.type === 'active') {
       windowActive = !!msg.on;
+      if (window.AWDGames) window.AWDGames.setActive(windowActive);
       if (live) { if (animateOn()) startLive(); else if (liveRaf) { cancelAnimationFrame(liveRaf); liveRaf = 0; } }
+    } else if (msg.type === 'leave-game') {
+      if (window.AWDGames) window.AWDGames.leave();
     } else if (msg.type === 'np') {
       renderPlayer(msg.media || null);
     }
-  });
+  }
+  window.chrome && window.chrome.webview && window.chrome.webview.addEventListener('message', (e) => onMessage(e.data || {}));
 
   // ---- the mini player ----
   const player = $('#player');
@@ -1068,7 +1158,7 @@ void main() {
   // row higher when the gap is too narrow, so it never covers either.
   function placePlayer() {
     const vw = innerWidth, gap = 14, MAX = 460, MIN = 320;
-    const links = $('#links'), cust = $('#customize');
+    const links = $('#links'), cust = $('#corner');
     const lr = links && getComputedStyle(links).display !== 'none' ? links.getBoundingClientRect().right : 0;
     const cl = cust && getComputedStyle(cust).display !== 'none' ? cust.getBoundingClientRect().left : vw;
     const room = cl - lr - 2 * gap;
@@ -1105,11 +1195,12 @@ void main() {
   // For the app's own tests.
   window.__home = {
     state: () => state,
+    message: onMessage,
     layers: () => layers.map(l => ({ depth: l.depth, transform: l.el.style.transform })),
     live: () => ({ name: live ? wallpaperName() : null, running: !!liveRaf, clock: liveClock }),
     player: () => {
       const r = player.getBoundingClientRect(), l = $('#links').getBoundingClientRect(),
-            c = $('#customize').getBoundingClientRect();
+            c = $('#corner').getBoundingClientRect();
       return { on: player.classList.contains('on'), title: $('#np-title').textContent,
                paused: player.classList.contains('paused'),
                rect: [r.left, r.top, r.right, r.bottom], links: [l.left, l.top, l.right, l.bottom],

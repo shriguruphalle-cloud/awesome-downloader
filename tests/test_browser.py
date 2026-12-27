@@ -195,10 +195,12 @@ font = js(bt.home.view, "document.fonts.check('40px \"Instrument Serif\"')")
 check(font is True, "the name isn't set in Instrument Serif")
 layers = js(bt.home.view, "window.__home.layers().length")
 check(layers and layers >= 1, "no wallpaper layers: %r" % layers)
-# The default wallpaper moves: a live scene, drawn by the GPU, running.
+# A live wallpaper moves: drawn by the GPU, running.
+bt.home._on_message({"type": "set", "key": "home_wallpaper", "value": "silk"})
+wait(lambda: json.loads(js(bt.home.view, "JSON.stringify(window.__home.live())") or "{}").get("running"), 5)
 live = js(bt.home.view, "JSON.stringify(window.__home.live())")
 live = json.loads(live) if live else {}
-check(live.get("name") == "silk" and live.get("running"), "the default live wallpaper isn't running: %r" % live)
+check(live.get("name") == "silk" and live.get("running"), "the live wallpaper isn't running: %r" % live)
 # ...and stops, still frame shown, when animation is switched off.
 bt.home._on_message({"type": "set", "key": "home_animate", "value": False})
 check(wait(lambda: not json.loads(js(bt.home.view, "JSON.stringify(window.__home.live())"))["running"], 5),

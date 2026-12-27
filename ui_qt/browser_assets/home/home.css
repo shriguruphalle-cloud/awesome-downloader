@@ -324,6 +324,55 @@ body.private .kdot { background: var(--brand-2); box-shadow: 0 0 10px var(--bran
 .tile.add .ico { border-style: dashed; color: var(--muted); }
 .tile.add .ico svg { width: 18px; height: 18px; }
 
+/* ---- the games ---------------------------------------------------------- */
+#game { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none; }
+body.private #game { filter: grayscale(1) contrast(1.04); }
+.games { margin-top: clamp(16px, 3vh, 26px); display: flex; align-items: center; gap: 3px; padding: 4px; }
+.games button {
+  height: 32px; padding: 0 15px; border: 0; border-radius: 999px; background: none; cursor: pointer;
+  font: 500 12.5px/1 var(--ui); color: var(--muted);
+  transition: color .25s var(--ease), background .25s var(--ease), transform .3s var(--spring);
+}
+.games button:hover { color: var(--text); background: var(--glass-hi); }
+.games button:active { transform: scale(.96); }
+.games button.on { color: var(--text); background: var(--glass-hi); box-shadow: inset 0 1px 0 var(--rim); }
+.games .hint { padding: 0 14px 0 9px; font: 400 10.5px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+/* Nothing is blurred over a moving game: the graphics card would do it again
+   for every frame. The game is dimmed there anyway. */
+body.snowy .glass, body.snowy .glass-pill, body.snowy .search, body.snowy .tile .ico { backdrop-filter: none; }
+body.snowy .search, body.snowy .kicker { background: rgba(30, 38, 70, .6); }
+body.snowy .games { background: rgba(24, 31, 60, .88); }
+body.snowy .recent { background: rgba(16, 24, 52, .82); }
+/* On snow the pills are dark glass, or their words would be lost in it. */
+body.snowy .links .glass-pill, body.snowy .corner .glass-pill, body.snowy .player, .gh-keys {
+  background: rgba(12, 20, 46, .78); border-color: rgba(255, 255, 255, .26); color: var(--text);
+}
+body.snowy .oss { color: var(--muted); }
+#stage, #dock, .links, .corner { transition: opacity .35s var(--ease), visibility 0s; }
+body.playing #stage, body.playing #dock, body.playing .links, body.playing .corner, body.playing .player {
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .3s var(--ease), visibility 0s .3s;
+}
+body.playing #veil { opacity: 0; }
+body.playing { cursor: none; }
+body.playing .gh-card { cursor: default; }
+
+.ghud { position: fixed; inset: 0; z-index: 30; pointer-events: none; animation: fade .5s var(--ease) both; }
+.gh-title { position: absolute; left: 34px; top: 26px; margin: 0; font: italic 400 38px/1 var(--display); letter-spacing: -.01em; text-shadow: 0 2px 18px rgba(0, 0, 0, .5); }
+.gh-right { position: absolute; right: 34px; top: 28px; display: flex; align-items: center; gap: 26px; text-shadow: 0 2px 14px rgba(0, 0, 0, .6); }
+.gh-stat { text-align: right; font: 400 10px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.gh-stat b { display: block; font: 600 22px/1 var(--ui); letter-spacing: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+.gh-lives { display: flex; gap: 7px; }
+.gh-lives i { width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--brd-hi); }
+.gh-lives i.on { background: #ff8a9e; border-color: rgba(255, 255, 255, .6); box-shadow: 0 0 10px rgba(255, 138, 158, .7); }
+.gh-keys { position: absolute; left: 50%; bottom: 17px; transform: translateX(-50%); display: flex; gap: 18px; padding: 8px 18px;
+  font: 400 11px/1.6 var(--mono); color: var(--muted); white-space: nowrap; }
+.gh-keys kbd { padding: 3px 7px; margin-right: 7px; border-radius: 6px; border: 1px solid var(--brd-hi); background: var(--glass-hi); font: 500 11px/1 var(--mono); color: var(--text); }
+.gh-card { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 380px; max-width: calc(100vw - 40px); padding: 26px 26px 20px; border-radius: 26px; text-align: center; pointer-events: auto; }
+.gh-card h2 { margin: 0; font: 400 34px/1 var(--display); letter-spacing: -.01em; }
+.gh-card p { margin: 12px 0 18px; font: 400 13.5px/1.5 var(--ui); color: var(--muted); }
+.gh-card .dialog-row { justify-content: center; }
+@media (max-width: 760px) { .games .hint { display: none; } }
+
 .private-note {
   max-width: 520px; margin: 26px 0 0; text-align: center;
   font: 400 13px/1.6 var(--ui); color: var(--muted);
@@ -424,8 +473,17 @@ body.private .links { display: none; }
 @media (max-width: 620px) { .links { display: none; } }
 
 /* ---- customize ----------------------------------------------------------- */
+.corner { position: fixed; right: 22px; bottom: 22px; z-index: 5; display: flex; gap: 8px; }
+.round {
+  width: 36px; height: 36px; padding: 0; display: grid; place-items: center; cursor: pointer; color: var(--muted);
+  transition: color .25s var(--ease), border-color .25s var(--ease), background .25s var(--ease);
+}
+.round svg { width: 17px; height: 17px; }
+.round:hover { color: var(--text); border-color: var(--brd-hi); background: var(--glass-hi); }
+.round .slash { opacity: 0; }
+body.no-search .round .slash { opacity: 1; }
+body.no-search .search { display: none; }
 .customize {
-  position: fixed; right: 22px; bottom: 22px; z-index: 5;
   display: inline-flex; align-items: center; gap: 8px;
   height: 36px; padding: 0 15px 0 12px;
   font: 500 12.5px/1 var(--ui); color: var(--muted);
@@ -434,12 +492,11 @@ body.private .links { display: none; }
 }
 .customize svg { width: 16px; height: 16px; }
 .customize:hover { color: var(--text); border-color: var(--brd-hi); background: var(--glass-hi); }
-body.has-recent .customize { bottom: 22px; }
 
 .sheet {
   position: fixed; right: 22px; bottom: 70px; z-index: 40;
   width: 372px; padding: 16px 18px 12px; border-radius: 24px;
-  max-height: calc(100vh - 96px); overflow-y: auto; scrollbar-width: thin;
+  max-height: calc(100vh - 96px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--brd-hi) transparent;
   animation: pop .32s var(--ease) both;
 }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
@@ -548,6 +605,7 @@ body.still .rise, body.still .suggest, body.still .sheet, body.still .menu, body
 body.still #wall > canvas { transition: none; }
 
 /* ---- small windows ------------------------------------------------------------ */
+@media (max-height: 760px) { .has-recent .games .hint { display: none; } }
 @media (max-height: 640px) {
   .kicker { display: none; }
   #dock { display: none; }

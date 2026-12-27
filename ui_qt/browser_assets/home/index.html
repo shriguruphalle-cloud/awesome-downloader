@@ -30,6 +30,7 @@
   </form>
 
   <section id="tiles" class="tiles rise" style="--i:3" aria-label="Shortcuts"></section>
+  <nav id="games" class="games glass-pill rise" style="--i:4" aria-label="Games" hidden></nav>
   <p id="private-note" class="private-note rise" style="--i:3" hidden>
     Pages you open in a private tab aren't kept in history, and their cookies and
     sign-ins are forgotten when the tab closes. Downloads you make are kept.
@@ -53,10 +54,15 @@
   </a>
 </div>
 
-<button id="customize" class="customize glass-pill" type="button" title="Wallpaper, motion and what this page shows">
+<div id="corner" class="corner">
+<button id="search-toggle" class="round glass-pill" type="button" title="Hide the search bar" aria-label="Hide the search bar">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.8 4.8"/><path class="slash" d="M4 20 20 4"/></svg>
+</button>
+<button id="customize" class="customize glass-pill" type="button" title="Wallpaper, games, motion and what this page shows">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15.5" cy="12" r="2.2" fill="currentColor"/><circle cx="7" cy="17" r="2.2" fill="currentColor"/></svg>
   <span>Customize</span>
 </button>
+</div>
 
 <div id="sheet" class="sheet panel" hidden>
   <div class="sheet-head">
@@ -65,11 +71,15 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>
   </div>
+  <div class="label">Games</div>
+  <div id="play-walls" class="walls"></div>
   <div class="label">Wallpaper</div>
   <div id="walls" class="walls"></div>
   <div class="label">Your pictures</div>
   <div id="pics" class="walls pics"></div>
   <div class="label">This page</div>
+  <label class="switch-row"><span>Search bar</span><input type="checkbox" id="opt-search"><i></i></label>
+  <label class="switch-row"><span>Games under the shortcuts</span><input type="checkbox" id="opt-games"><i></i></label>
   <label class="switch-row"><span>Animated wallpaper</span><input type="checkbox" id="opt-animate"><i></i></label>
   <label class="switch-row"><span>Parallax motion</span><input type="checkbox" id="opt-parallax"><i></i></label>
   <label class="switch-row"><span>Suggested sites</span><input type="checkbox" id="opt-suggestions"><i></i></label>

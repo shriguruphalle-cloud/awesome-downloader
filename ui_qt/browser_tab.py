@@ -1551,6 +1551,8 @@ class BrowserTab(QWidget):
         if alt and not ctrl and vk == 0x50:     # Alt+P
             action = self.toggle_pip
         elif vk == VK_ESCAPE:
+            if self.home.playing and tab is not None and tab.on_home:
+                return                      # it ends the game, not the window's full screen too
             QTimer.singleShot(0, self._escape_fallback)
             return
         if action is not None:

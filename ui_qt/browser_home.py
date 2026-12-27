@@ -44,16 +44,19 @@ WALL_HOST = "awdwall.example"
 URL = "https://%s/index.html" % HOST
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_assets", "home")
 WALL_DIR = os.path.join(config.APPDATA_DIR, "home")
-# Painted scenes. The first three move (a GPU shader, see home.js); the
-# rest are still, layered for the parallax. "pic:<file>" is a picture of
-# one's own, any number of which can be kept.
-SCENES = ("silk", "borealis", "liquid", "glow", "aurora", "peaks", "dunes", "ocean", "nebula")
-DEFAULT_WALLPAPER = "silk"
+# The three that can be played (games.js), then the painted scenes: silk,
+# borealis and liquid move (a GPU shader, see home.js); the rest are still,
+# layered for the parallax. "pic:<file>" is a picture of one's own, any
+# number of which can be kept.
+GAMES = ("quartz", "comet", "raincatcher")
+SCENES = GAMES + ("silk", "borealis", "liquid", "glow", "aurora", "peaks", "dunes", "ocean", "nebula")
+DEFAULT_WALLPAPER = "quartz"
 PIC_PREFIX = "pic:"
 TILE_LIMIT = 12
 RECENT_LIMIT = 4
 SUGGEST_LIMIT = 400
-_OPTIONS = {"home_parallax": True, "home_suggestions": True, "home_recent": True, "home_animate": True}
+_OPTIONS = {"home_parallax": True, "home_suggestions": True, "home_recent": True, "home_animate": True,
+            "home_search": True, "home_games": True}
 # Where each search engine's logo comes from: its own site's icon, fetched
 # once and kept on disk like every other site icon (app.core.favicon).
 ENGINE_SITES = {"google": "https://www.google.com", "duckduckgo": "https://duckduckgo.com",
@@ -243,6 +246,8 @@ class HomeView(QObject):
         self.placeholder = QWidget()
         self._loaded = False
         self._private = False
+        self._tab = None              # the home tab showing now
+        self.playing = False          # one of its games is being played
         self._icons = {}
         self.chrome_top = 0           # window top to the page's top, in px
         self.strip = None             # QImage of the wallpaper above the page
@@ -255,7 +260,7 @@ class HomeView(QObject):
 
     @staticmethod
     def _adopt_new_default():
-        """Silk is the home page's wallpaper from this version on -- for a
+        """Quartz is the home page's wallpaper from this version on -- for a
         new install, and once for an existing one too, unless the wallpaper
         there is a picture of the person's own. Any choice made after that
         is kept."""
@@ -298,7 +303,7 @@ class HomeView(QObject):
     def reset(self):
         """Forgets the page, so the next look at the home screen builds it again."""
         view, self.view = self.view, None
-        self._loaded = False
+        self._loaded = self.playing = False
         if view is not None:
             view.close_page()
             self.browser.pages.removeWidget(view)
@@ -317,7 +322,7 @@ class HomeView(QObject):
 
     def _on_crash(self, kind):
         logger.warning("Home page process ended (%s); reloading it", kind)
-        self._loaded = False
+        self._loaded = self.playing = False
         if self.view is not None and self.view.core is not None:
             self.view.load(URL)
 
@@ -332,7 +337,12 @@ class HomeView(QObject):
             self.go.emit(uri, "tab")
 
     def show_for(self, tab):
-        """A home tab is being shown: the page follows its privacy."""
+        """A home tab is being shown: the page follows its privacy, and a
+        game left in another tab makes way for the page."""
+        if tab is not self._tab:
+            self._tab = tab
+            if self.playing and self.view is not None:
+                self.view.post_json({"type": "leave-game"})
         private = bool(tab is not None and tab.private)
         if private != self._private:
             self._private = private
@@ -464,11 +474,18 @@ class HomeView(QObject):
             "custom": self._custom_url(),
             "pictures": [{"id": fn, "url": self._pic_url(fn)} for fn in self.pictures()],
             "options": options,
+            "scores": self._scores(),
             "tiles": tiles,
             "recent": recent,
             "suggest": suggest,
             "icons": icons,
         }
+
+    @staticmethod
+    def _scores():
+        """The best score of each game."""
+        kept = browser_data.get_pref("home_scores", {})
+        return {g: kept[g] for g in GAMES if isinstance(kept.get(g), int)} if isinstance(kept, dict) else {}
 
     def _scene_vars(self):
         """Over a picture of one's own, the page takes its colours from it
@@ -600,6 +617,13 @@ class HomeView(QObject):
             elif key in _OPTIONS:
                 browser_data.set_pref(key, bool(value))
             self.refresh()
+        elif kind == "playing":
+            self.playing = bool(msg.get("on"))
+        elif kind == "score":
+            game, value = msg.get("game"), msg.get("value")
+            scores = self._scores()
+            if game in GAMES and isinstance(value, int) and value > scores.get(game, 0):
+                browser_data.set_pref("home_scores", {**scores, game: value})
         elif kind == "set-engine":
             if msg.get("key") in browser_data.SEARCH_ENGINES:
                 browser_data.set_search_engine(msg["key"])

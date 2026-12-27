@@ -197,20 +197,20 @@ check(bt.bookmarks_bar.all_btn.text() == "All bookmarks", "the bookmarks bar's e
 from ui_qt.browser_chrome import BookmarkPopup  # noqa: E402
 check(hasattr(BookmarkPopup, "show_all"), "the bookmark popup can't reach every bookmark")
 
-# ---- Silk: the wallpaper from this version on, once, for an existing install too -----
+# ---- Quartz: the wallpaper from this version on, once, for an existing install too -----
 _bd.set_pref("home_wallpaper", "glow")
 _bd.set_pref("home_wallpaper_default", None)
 browser_home.HomeView._adopt_new_default()
-check(_bd.get_pref("home_wallpaper") == "silk", "an existing install didn't get Silk")
+check(_bd.get_pref("home_wallpaper") == "quartz", "an existing install didn't get Quartz")
 _bd.set_pref("home_wallpaper", "peaks")
 browser_home.HomeView._adopt_new_default()
 check(_bd.get_pref("home_wallpaper") == "peaks", "a wallpaper chosen afterwards didn't stick")
 _bd.set_pref("home_wallpaper", "pic:mine.jpg")
 _bd.set_pref("home_wallpaper_default", None)
 browser_home.HomeView._adopt_new_default()
-check(_bd.get_pref("home_wallpaper") == "pic:mine.jpg", "Silk replaced a picture of the person's own")
+check(_bd.get_pref("home_wallpaper") == "pic:mine.jpg", "Quartz replaced a picture of the person's own")
 _bd.set_pref("home_wallpaper", None)
-print("Yandex, the bookmarks bar's label, and Silk as the default")
+print("Yandex, the bookmarks bar's label, and Quartz as the default")
 
 for url, title, visits in (("https://often.example/a", "Thing - Often", 6),
                            ("https://often.example/b", "Other - Often", 4),
