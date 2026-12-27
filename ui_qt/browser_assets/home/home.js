@@ -303,7 +303,7 @@
   const STILLS = ['glow', 'aurora', 'peaks', 'dunes', 'ocean', 'nebula'];
   const NAMES = { silk: 'Silk', borealis: 'Borealis', liquid: 'Liquid', glow: 'Glow', aurora: 'Aurora',
                   peaks: 'Peaks', dunes: 'Dunes', ocean: 'Ocean', nebula: 'Nebula',
-                  quartz: 'Quartz', comet: 'Comet', raincatcher: 'Raincatcher' };
+                  quartz: 'Quartz', comet: 'Frost Snake', raincatcher: 'Raincatcher' };
 
   // ------------------------------------------------------------ live scenes
   // Three wallpapers that move: one fragment shader each, on one canvas.

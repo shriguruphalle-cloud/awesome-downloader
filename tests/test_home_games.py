@@ -118,16 +118,47 @@ now = probe()["piece"]["x"]
 check(now <= x - 4 or now == 0, "a held arrow is slow: %d -> %d in under half a second" % (x, now))
 settle(200)
 check(probe()["piece"]["x"] == now, "it slid on after the key was let go")
-key("ArrowDown")
+key("ArrowDown", up=False)
+settle(170)
+a = probe()
+settle(120)
+b = probe()
+cdp("Input.dispatchKeyEvent", {"type": "keyUp", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40})
+check(a["piece"] and 2 <= a["piece"]["y"] < a["floor"], "Down should fall faster, not snap to the floor or crawl: %r" % a)
+check(not b["piece"] or b["piece"]["y"] > a["piece"]["y"] or b["piece"]["y"] < 2, "it stopped speeding up while held: %r -> %r" % (a, b))
+key("Enter")
 check(until(lambda: probe()["score"] > 0, 2), "dropping scored nothing")
 settle(500)
 shot("quartz-play")
 before = probe()["score"]
-js("window.AWDGames.set(['###.....', '###.....', '###.....'])")
-check(until(lambda: probe()["filled"] == 0 and probe()["score"] >= before + 90, 3), "a full 3 x 3 square didn't melt: %r" % probe())
-js("window.AWDGames.set(['##......', '###.....', '###.....'])")
-settle(700)
-check(probe()["filled"] >= 8, "eight blocks melted")
+cols = probe()["cols"]
+
+
+def quartz(*rows):
+    js("window.AWDGames.set(%s)" % json.dumps([r.ljust(cols, ".") for r in rows]))
+
+
+quartz("#" * cols)
+settle(150)
+shot("quartz-break")
+check(until(lambda: probe()["filled"] == 0 and probe()["score"] >= before + 100, 3), "a full bottom line didn't break: %r" % probe())
+quartz("##", "#" * cols)
+check(until(lambda: probe()["filled"] == 2, 3), "what stood on a broken line went with it: %r" % probe())
+quartz("###", "." * 3 + "#" * (cols - 3), "#" * cols)
+check(until(lambda: probe()["filled"] == cols, 3), "the rows above didn't come down whole: %r" % probe())
+settle(600)
+check(probe()["filled"] == cols, "more broke than the finished line: %r" % probe())
+quartz("#" * cols)
+win.resize(1300, 860)
+check(until(lambda: probe()["size"][0] < 1310 and probe().get("piece"), 4), "resizing while a line broke left no next piece: %r" % probe())
+win.resize(1440, 900)
+check(until(lambda: probe()["cols"] == cols and probe().get("piece"), 4), "it didn't come back to its size")
+quartz("###", "###", "###")
+settle(900)
+check(probe()["filled"] == 9, "a square broke though no line was full")
+quartz("#" * (cols - 1))
+settle(900)
+check(probe()["filled"] == cols - 1, "a line with a gap broke")
 key(" ")
 check(until(lambda: probe()["paused"] and not probe()["running"], 2), "Space didn't pause it, or it still runs")
 shot("paused")
@@ -140,11 +171,11 @@ key("Escape")
 check(until(lambda: not probe()["playing"], 2), "Esc didn't end it")
 check(until(lambda: js("getComputedStyle(document.querySelector('#stage')).visibility") == "visible", 2) and until(lambda: not bt.home.playing, 2),
       "the page didn't come back")
-print("Quartz: moves, drops, melts squares, pauses, Esc")
+print("Quartz: moves, drops, breaks full lines and only those, pauses, Esc")
 
-# ---- Comet, from its name on the page -----------------------------------------------------------------
+# ---- the snake, from its name on the page -----------------------------------------------------------------
 js("document.querySelectorAll('#games button')[1].click()")
-check(until(lambda: probe().get("name") == "comet" and probe()["playing"]), "its name didn't start Comet")
+check(until(lambda: probe().get("name") == "comet" and probe()["playing"]), "its name didn't start the snake")
 check(browser_data.get_pref("home_wallpaper") == "comet", "it isn't the background now")
 key("ArrowDown")
 check(until(lambda: probe()["dir"] == [0, 1], 2), "the arrows don't steer: %r" % probe()["dir"])
@@ -153,7 +184,17 @@ settle(300)
 check(probe()["dir"] == [0, 1] and not probe()["over"], "it turned back on itself")
 settle(900)
 shot("comet-play")
-best = probe()["score"]
+# a long one, round corners and over the page's edge
+cells, at = [], [26, 8]
+for steps, dx, dy in ((8, -1, 0), (5, 0, 1), (9, 1, 0), (4, 0, 1), (17, -1, 0), (7, 0, -1), (6, -1, 0), (5, 0, 1), (14, -1, 0)):
+    for _ in range(steps):
+        cells.append(list(at))
+        at = [at[0] + dx, at[1] + dy]
+wide = probe()["cols"]
+js("window.AWDGames.set(%s, [1, 0])" % json.dumps([[i % wide, j] for i, j in cells]))
+settle(330)
+check(not probe()["over"] and probe()["length"] >= len(cells), "a long snake over the edge broke: %r" % probe())
+shot("snake-long")
 js("window.AWDGames.set([[5,5],[6,5],[6,6],[5,6],[4,6],[4,5],[4,4]], [0, 1])")
 check(until(lambda: probe()["over"], 2), "running into its tail didn't end the run")
 settle(200)
@@ -164,7 +205,7 @@ check(until(lambda: not probe()["over"] and probe()["score"] == 0, 2), "Enter di
 key("Escape")
 settle(2500)
 shot("comet-home")
-print("Comet: steers, can't turn back, ends on its tail, plays again")
+print("Frost Snake: steers, can't turn back, ends on its tail, plays again")
 
 # ---- Raincatcher -------------------------------------------------------------------------------------------
 js("document.querySelectorAll('#games button')[2].click()")

@@ -358,6 +358,10 @@ body.playing .gh-card { cursor: default; }
 
 .ghud { position: fixed; inset: 0; z-index: 30; pointer-events: none; animation: fade .5s var(--ease) both; }
 .gh-title { position: absolute; left: 34px; top: 26px; margin: 0; font: italic 400 38px/1 var(--display); letter-spacing: -.01em; text-shadow: 0 2px 18px rgba(0, 0, 0, .5); }
+/* The rules in one line, said as a run starts. */
+.gh-rule { position: absolute; left: 36px; top: 72px; margin: 0; font: 400 13.5px/1.4 var(--ui); color: var(--text);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .7); opacity: 0; animation: rule 6.5s var(--ease) both; }
+@keyframes rule { 0% { opacity: 0; transform: translateY(6px); } 7%, 80% { opacity: .92; transform: none; } 100% { opacity: 0; } }
 .gh-right { position: absolute; right: 34px; top: 28px; display: flex; align-items: center; gap: 26px; text-shadow: 0 2px 14px rgba(0, 0, 0, .6); }
 .gh-stat { text-align: right; font: 400 10px/1.6 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .gh-stat b { display: block; font: 600 22px/1 var(--ui); letter-spacing: 0; color: var(--text); font-variant-numeric: tabular-nums; }
