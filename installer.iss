@@ -131,6 +131,10 @@ Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "vendor\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Check: not HaveLatestFFmpeg
 ; aria2 (GPL-2.0, aria2.github.io): parallel connections for single big files
 Source: "vendor\aria2c.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; QuickJS-ng (MIT): the JavaScript engine for YouTube's challenge on a PC with
+; no Node.js or Deno (app/core/downloader.py looks for it in {app}\vendor)
+Source: "vendor\qjs.exe"; DestDir: "{app}\vendor"; Flags: ignoreversion
+Source: "vendor\quickjs-LICENSE.txt"; DestDir: "{app}\vendor"; Flags: ignoreversion
 ; ...or the newer one fetched on the Ready page, once it has been checked
 ; (GetLatestFFmpeg). It is copied with the other files, under the normal
 ; progress bar.
@@ -212,6 +216,7 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Shoul
 ; which could hold other things.
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\ffmpeg.exe"
+Type: dirifempty; Name: "{app}\vendor"
 Type: dirifempty; Name: "{app}"
 
 [Code]

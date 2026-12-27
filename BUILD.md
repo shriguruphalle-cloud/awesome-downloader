@@ -44,7 +44,8 @@ That script is the whole build. It:
 3. downloads FFmpeg to `vendor\ffmpeg.exe` if not already present
    (cached — fetched once, not on every rebuild)
 4. prepares the AdGuard extension and the WebView2 SDK files in `vendor\`
-   via `build_vendor.py` (cached as well)
+   via `build_vendor.py` (cached as well), and QuickJS-ng (`vendor\qjs.exe`,
+   checked against its SHA-256)
 5. generates `version_info.txt` from `app/config.py` via `build_version_info.py`
 6. runs PyInstaller as a **folder build** (`--onedir`)
 7. leaves out the parts of Qt the app never loads, via `build_trim.py`
