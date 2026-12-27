@@ -118,14 +118,18 @@ now = probe()["piece"]["x"]
 check(now <= x - 4 or now == 0, "a held arrow is slow: %d -> %d in under half a second" % (x, now))
 settle(200)
 check(probe()["piece"]["x"] == now, "it slid on after the key was let go")
+js("window.AWDGames.set(['#'])")          # an open field and a fresh piece, high up
+settle(260)
 key("ArrowDown", up=False)
-settle(170)
-a = probe()
-settle(120)
-b = probe()
+seen = []
+for _ in range(12):
+    q = probe()
+    if not q["piece"] or (seen and q["piece"]["y"] < seen[-1]):
+        break
+    seen.append(q["piece"]["y"])
+    settle(25)
 cdp("Input.dispatchKeyEvent", {"type": "keyUp", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40})
-check(a["piece"] and 2 <= a["piece"]["y"] < a["floor"], "Down should fall faster, not snap to the floor or crawl: %r" % a)
-check(not b["piece"] or b["piece"]["y"] > a["piece"]["y"] or b["piece"]["y"] < 2, "it stopped speeding up while held: %r -> %r" % (a, b))
+check(len(set(seen)) >= 4 and seen[-1] - seen[0] >= 3, "Down should fall faster, row by row, not snap or crawl: %r" % seen)
 key("Enter")
 check(until(lambda: probe()["score"] > 0, 2), "dropping scored nothing")
 settle(500)

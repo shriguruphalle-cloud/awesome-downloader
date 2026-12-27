@@ -98,7 +98,6 @@ window.AWDGames = (() => {
     g.beginPath(); g.roundRect(.95, .95, w - 1.9, h - 1.9, Math.max(1, r - .95)); g.stroke();
   }
   const block = (c, s, lit, k) => sprite(`b${c}${lit ? 1 : 0}`, s, s, g => pane(g, s, s, s * .24, c, lit), k);
-  const bead = (c, s, lit, k) => sprite(`o${c}${lit ? 1 : 0}`, s, s, g => pane(g, s, s, s / 2, c, lit), k);
   const orb = (c, s, k) => sprite(`s${c}`, s, s, g => {
     const f = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2 + PAD - 2);
     f.addColorStop(0, 'rgba(255,255,255,.98)'); f.addColorStop(.16, rgba(c, .95)); f.addColorStop(.42, rgba(c, .32)); f.addColorStop(1, rgba(c, 0));
@@ -437,7 +436,7 @@ window.AWDGames = (() => {
           }
         }
         const pace = playing ? Math.max(.11, .60 - count * .005) : .34;
-        const fast = playing && held.ArrowDown && (p.born >= 1 || fall >= 9), every = fast ? Math.min(pace, .036) : pace;
+        const fast = playing && held.ArrowDown && (p.born >= 1 || fall >= 9), every = fast ? Math.min(pace, .055) : pace;
         if (free(p.cells, p.x, p.y + 1)) {
           fall += dt; rest = 0;
           if (fall >= every) {
@@ -503,11 +502,15 @@ window.AWDGames = (() => {
     };
   }
 
-  // A snake of frosted glass, from its path in pixels, head first. One smooth tapering shape with a lit edge, bands
-  // along its back, and a head that looks where it's going (or at what it's after).
-  function serpent(g, pts, w, o) {
-    // Even steps along the path, its corners eased into curves, and a slow slither running down it.
-    const gap = Math.max(2.5, w * .13), raw = [];
+  // The snake: round, soft and plain. One path (in pixels, head first) with its corners eased, the same soft disc
+  // laid along it from tail to head, and two eyes.
+  const SHADES = 48;
+  const disc = (n, s, k) => sprite(`d${n}`, s, s, g => {
+    const t = n / (SHADES - 1), A = [98, 200, 255], B = [150, 138, 255], c = [0, 1, 2].map(i => Math.round(A[i] + (B[i] - A[i]) * t));
+    g.fillStyle = rgba(c, 1); g.beginPath(); g.arc(s / 2, s / 2, s / 2, 0, TAU); g.fill();
+  }, k);
+  function serpent(g, pts, w, o, k) {
+    const gap = Math.max(2, w * .17), raw = [];
     let left = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay] = pts[i], d = Math.hypot(pts[i + 1][0] - ax, pts[i + 1][1] - ay);
@@ -519,140 +522,47 @@ window.AWDGames = (() => {
     }
     raw.push(pts[pts.length - 1]);
     const n = raw.length;
-    if (n < 3) return;
     let P = raw;
     for (let pass = 0; pass < 2; pass++) {
       const sx = [0], sy = [0];
       for (const q of P) { sx.push(sx[sx.length - 1] + q[0]); sy.push(sy[sy.length - 1] + q[1]); }
       P = P.map((q, i) => { const m = Math.min(4, i, n - 1 - i); return [(sx[i + m + 1] - sx[i - m]) / (2 * m + 1), (sy[i + m + 1] - sy[i - m]) / (2 * m + 1)]; });
     }
-    if (o.time != null) P = P.map((q, i) => {
-      const a = P[Math.max(0, i - 1)], z = P[Math.min(n - 1, i + 1)], h = Math.hypot(z[0] - a[0], z[1] - a[1]) || 1;
-      const k = Math.sin(i * gap / w * 1.55 - o.time * 7) * w * .085 * Math.min(1, i * gap / (w * 2.2));
-      return [q[0] - (z[1] - a[1]) / h * k, q[1] + (z[0] - a[0]) / h * k];
-    });
-    const run = [0];
-    for (let i = 1; i < n; i++) run.push(run[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
-    const len = run[n - 1], L = [], R = [], rad = [];
-    for (let i = 0; i < n; i++) {
-      const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)], h = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const t = run[i] / len, tail = Math.min(1, (len - run[i]) / Math.min(len * .55, w * 7));
-      let r = w * .5 * (.10 + .90 * Math.pow(tail, .7)) * (1 - .14 * Math.max(0, 1 - run[i] / (w * 1.6)));
-      if (o.wave != null) r *= 1 + .38 * Math.max(0, 1 - Math.abs(t - o.wave) * len / (w * 1.3));     // what it ate, on its way down
-      const nx = -(b[1] - a[1]) / h * r, ny = (b[0] - a[0]) / h * r;
-      rad.push(r); L.push([P[i][0] + nx, P[i][1] + ny]); R.push([P[i][0] - nx, P[i][1] - ny]);
+    const line = (upto, dx, dy) => { g.beginPath(); for (let i = 0; i < upto; i++) g[i ? 'lineTo' : 'moveTo'](P[i][0] + dx, P[i][1] + dy); };
+    g.save(); g.lineCap = g.lineJoin = 'round';
+    line(n, 0, w * .14); g.strokeStyle = 'rgba(2,6,20,.28)'; g.lineWidth = w * .9; g.stroke();
+    const s = Math.round(w);
+    for (let i = n - 1; i >= 0; i--) {
+      const tail = Math.min(1, .52 + .48 * (n - 1 - i) * gap / (w * 2.4)), swell = o.wave == null ? 0 : .16 * Math.max(0, 1 - Math.abs(i / n - o.wave) * n * gap / (w * 1.4));
+      put(disc(Math.min(SHADES - 1, Math.floor(i / n * SHADES)), s, k), P[i][0] - s / 2, P[i][1] - s / 2, tail + swell, 1, g);
     }
-    const shape = () => {
-      g.beginPath(); g.moveTo(...L[0]);
-      for (let i = 1; i < n; i++) g.lineTo(...L[i]);
-      for (let i = n - 1; i >= 0; i--) g.lineTo(...R[i]);
-      g.closePath();
-    };
-    g.lineJoin = g.lineCap = 'round';
-    g.save(); g.translate(0, w * .16); shape(); g.fillStyle = 'rgba(2,6,20,.38)'; g.fill(); g.restore();
-    shape(); g.strokeStyle = 'rgba(5,10,28,.75)'; g.lineWidth = 5; g.stroke();
-    g.strokeStyle = 'rgba(232,243,255,.92)'; g.lineWidth = 2.6; g.stroke();
-    // The body, its colour running from head to tail.
-    const A = [96, 190, 255], B = [150, 140, 255], C = [92, 226, 206];
-    const tint = (t) => { const [p, q, k] = t < .5 ? [A, B, t * 2] : [B, C, t * 2 - 1]; return [0, 1, 2].map(i => Math.round(p[i] + (q[i] - p[i]) * k)); };
-    const slice = (i, j) => { g.beginPath(); g.moveTo(...L[i]); for (let k = i + 1; k <= j; k++) g.lineTo(...L[k]); for (let k = j; k >= i; k--) g.lineTo(...R[k]); g.closePath(); };
-    for (let i = 0; i < n - 1; i += 3) { slice(i, Math.min(n - 1, i + 4)); g.fillStyle = rgba(tint(run[i] / len), 1); g.fill(); }
-    g.save(); shape(); g.clip();
-    // Diamonds down its back.
-    for (let d = w * 1.35, i = 0; d < len - w * .7; d += w * .98) {
-      while (i < n - 2 && run[i + 1] < d) i++;
-      const a = P[Math.max(0, i - 2)], z = P[Math.min(n - 1, i + 3)], t = (d - run[i]) / ((run[i + 1] - run[i]) || 1);
-      const long = w * .36, tall = rad[i] * .58;
-      g.save(); g.translate(P[i][0] + (P[i + 1][0] - P[i][0]) * t, P[i][1] + (P[i + 1][1] - P[i][1]) * t); g.rotate(Math.atan2(z[1] - a[1], z[0] - a[0]));
-      g.beginPath(); g.moveTo(-long, 0); g.quadraticCurveTo(-long * .2, -tall * .3, 0, -tall); g.quadraticCurveTo(long * .2, -tall * .3, long, 0);
-      g.quadraticCurveTo(long * .2, tall * .3, 0, tall); g.quadraticCurveTo(-long * .2, tall * .3, -long, 0); g.closePath();
-      g.fillStyle = 'rgba(28,44,132,.42)'; g.fill(); g.strokeStyle = 'rgba(236,246,255,.55)'; g.lineWidth = Math.max(1, w * .045); g.stroke();
-      g.restore();
-    }
-    // Shade under, light over: the light is up and to the left.
-    const along = (dx, dy, style, wide) => {
-      g.strokeStyle = style; g.lineWidth = wide; g.beginPath();
-      for (let i = 0; i < n; i++) g[i ? 'lineTo' : 'moveTo'](P[i][0] + dx * rad[i], P[i][1] + dy * rad[i]);
-      g.stroke();
-    };
-    along(.55, .75, 'rgba(18,28,92,.30)', w * .34);
-    along(-.38, -.50, 'rgba(255,255,255,.30)', w * .22);
-    along(-.44, -.58, 'rgba(255,255,255,.62)', w * .07);
+    // Light along its back, softly: a wide faint stroke, then narrower ones over it.
+    const back = Math.max(2, n - Math.round(w * 1.9 / gap));
+    line(back, -w * .06, -w * .08);
+    for (const [wide, a] of [[.74, .05], [.60, .06], [.46, .07], [.32, .08], [.18, .09]]) { g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = w * wide; g.stroke(); }
     g.restore();
-
-    // ---- the head
-    const u = w * .60;
-    g.save(); g.translate(...P[0]); g.rotate(o.angle);
-    const tongue = o.dead ? 0 : o.tongue || 0;
-    if (tongue > 0) {
-      g.strokeStyle = '#ff6d8f'; g.lineWidth = Math.max(1.6, w * .075); g.beginPath();
-      const far = u * (1.25 + .95 * tongue);
-      g.moveTo(u, 0); g.lineTo(far, 0); g.lineTo(far + u * .34, -u * .26); g.moveTo(far, 0); g.lineTo(far + u * .34, u * .26); g.stroke();
-    }
-    const skull = () => {
-      g.beginPath(); g.moveTo(-u * .95, -u * .70);
-      g.bezierCurveTo(-u * .35, -u * 1.28, u * .65, -u * 1.18, u * 1.22, -u * .46);
-      g.quadraticCurveTo(u * 1.52, 0, u * 1.22, u * .46);
-      g.bezierCurveTo(u * .65, u * 1.18, -u * .35, u * 1.28, -u * .95, u * .70);
-      g.quadraticCurveTo(-u * 1.12, 0, -u * .95, -u * .70); g.closePath();
-    };
-    skull(); g.strokeStyle = 'rgba(5,10,28,.75)'; g.lineWidth = 5; g.stroke();
-    g.strokeStyle = 'rgba(240,247,255,.96)'; g.lineWidth = 2.6; g.stroke();
-    const f = g.createRadialGradient(-u * .1, -u * .35, 0, 0, 0, u * 1.6);
-    f.addColorStop(0, 'rgb(186,228,255)'); f.addColorStop(.55, 'rgb(98,188,255)'); f.addColorStop(1, 'rgb(62,132,232)');
-    g.fillStyle = f; g.fill();
-    g.save(); skull(); g.clip();
-    g.fillStyle = 'rgba(255,255,255,.24)'; g.beginPath(); g.ellipse(-u * .15, 0, u * .62, u * .26, 0, 0, TAU); g.fill();
-    if (o.mouth > .02) {            // opening for what's in front of it
-      g.fillStyle = '#3a1030'; g.beginPath(); g.moveTo(u * .30, 0); g.lineTo(u * 1.7, -u * .80 * o.mouth); g.lineTo(u * 1.7, u * .80 * o.mouth); g.closePath(); g.fill();
-    }
-    g.restore();
-    g.fillStyle = 'rgba(14,30,84,.6)';
-    for (const y of [-1, 1]) { g.beginPath(); g.arc(u * 1.16, y * u * .20, u * .06, 0, TAU); g.fill(); }
+    const head = Math.round(w * 1.18);
+    put(disc(0, head, k), P[0][0] - head / 2, P[0][1] - head / 2, 1, 1, g);
+    const shine = g.createRadialGradient(P[0][0] - w * .08, P[0][1] - w * .12, 0, P[0][0], P[0][1], w * .56);
+    shine.addColorStop(0, 'rgba(255,255,255,.34)'); shine.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = shine; g.beginPath(); g.arc(P[0][0], P[0][1], w * .57, 0, TAU); g.fill();
+    const u = w * .59;
+    g.save(); g.translate(...P[0]); g.rotate(o.angle); g.rotate(o.angle);
+    const look = (o.look == null ? o.angle : o.look) - o.angle, px = Math.cos(look) * u * .13, py = Math.sin(look) * u * .13;
     for (const y of [-1, 1]) {
-      g.save(); g.translate(u * .38, y * u * .62);
-      if (o.dead) {
-        g.strokeStyle = '#14204a'; g.lineWidth = u * .15; const e = u * .20;
-        g.beginPath(); g.moveTo(-e, -e); g.lineTo(e, e); g.moveTo(e, -e); g.lineTo(-e, e); g.stroke();
-      } else {
-        g.scale(1, Math.max(.12, 1 - (o.blink || 0)));
-        g.fillStyle = 'rgba(10,20,60,.45)'; g.beginPath(); g.arc(0, 0, u * .42, 0, TAU); g.fill();
-        g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, u * .36, 0, TAU); g.fill();
-        const look = (o.look == null ? o.angle : o.look) - o.angle, px = Math.cos(look) * u * .14, py = Math.sin(look) * u * .14;
-        g.fillStyle = '#101a3e'; g.beginPath(); g.arc(px, py, u * .20, 0, TAU); g.fill();
-        g.fillStyle = '#fff'; g.beginPath(); g.arc(px - u * .06, py - u * .08, u * .07, 0, TAU); g.fill();
-      }
+      g.save(); g.translate(u * .32, y * u * .48); g.scale(1, o.dead ? .16 : Math.max(.14, 1 - (o.blink || 0)));
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, u * .40, 0, TAU); g.fill();
+      g.fillStyle = '#121a38'; g.beginPath(); g.arc(o.dead ? 0 : px, o.dead ? 0 : py, u * .23, 0, TAU); g.fill();
       g.restore();
     }
     g.restore();
   }
-  // What it eats: a frosted berry, and now and then a golden star.
-  const berry = (s, k) => sprite('berry', s, s, g => {
-    const f = g.createRadialGradient(s / 2, s / 2, s * .2, s / 2, s / 2, s / 2 + PAD - 3);
-    f.addColorStop(0, 'rgba(255,104,138,.55)'); f.addColorStop(1, 'rgba(255,104,138,0)');
-    g.fillStyle = f; g.fillRect(-PAD, -PAD, s + 2 * PAD, s + 2 * PAD);
-    g.save(); g.translate(s * .06, s * .14); pane(g, s * .88, s * .86, s * .43, [255, 92, 128], true); g.restore();
-    g.strokeStyle = '#d8f5e4'; g.lineWidth = s * .07; g.lineCap = 'round';
-    g.beginPath(); g.moveTo(s * .5, s * .18); g.quadraticCurveTo(s * .5, s * .02, s * .60, -s * .06); g.stroke();
-    g.fillStyle = '#63dba6'; g.strokeStyle = 'rgba(235,255,246,.9)'; g.lineWidth = 1.2;
-    g.beginPath(); g.moveTo(s * .52, s * .10); g.quadraticCurveTo(s * .70, -s * .16, s * .96, -s * .02); g.quadraticCurveTo(s * .78, s * .20, s * .52, s * .10); g.closePath(); g.fill(); g.stroke();
-  }, k);
-  const star = (s, k) => sprite('star', s, s, g => {
-    const f = g.createRadialGradient(s / 2, s / 2, s * .1, s / 2, s / 2, s / 2 + PAD - 2);
-    f.addColorStop(0, 'rgba(255,206,92,.85)'); f.addColorStop(1, 'rgba(255,196,80,0)');
-    g.fillStyle = f; g.fillRect(-PAD, -PAD, s + 2 * PAD, s + 2 * PAD);
-    g.beginPath();
-    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = s * (i % 2 ? .25 : .52); g.lineTo(s / 2 + Math.cos(a) * r, s / 2 + Math.sin(a) * r); }
-    g.closePath(); g.lineJoin = 'round';
-    const h = g.createLinearGradient(0, 0, s, s); h.addColorStop(0, '#fff6d8'); h.addColorStop(1, '#ffb52e');
-    g.strokeStyle = 'rgba(80,44,0,.5)'; g.lineWidth = 4.5; g.stroke(); g.fillStyle = h; g.fill(); g.strokeStyle = '#fffdf2'; g.lineWidth = 1.8; g.stroke();
-  }, k);
 
   // ------------------------------------------------------------ Frost Snake
-  // It never stops; the arrows steer it. A berry makes it one longer, a star
-  // three. The page's edges join up: only biting itself ends a run.
+  // It never stops; the arrows steer it. A light makes it one longer, a gold
+  // one three. The page's edges join up: only biting itself ends a run.
   function Comet() {
-    let s, cols, rows, ox, oy, body, dir, turns, step, acc, sparks, gold, eaten, grow, fade, last, gulp = 0, face = 0, tick = 0, mouth = 0;
+    let s, cols, rows, ox, oy, body, dir, turns, step, acc, sparks, gold, eaten, grow, fade, last, gulp = 0, face = 0, tick = 0;
     const same = (a, b) => a[0] === b[0] && a[1] === b[1];
     const wrap = (c) => [(c[0] + cols) % cols, (c[1] + rows) % rows];
     const mid = (c) => [ox + (c[0] + .5) * s, oy + (c[1] + .5) * s];
@@ -696,7 +606,7 @@ window.AWDGames = (() => {
       if (grow > 0) { grow--; last = body[body.length - 1]; } else last = body.pop();
       const i = sparks.findIndex(c => same(c, head));
       if (i >= 0) {
-        sparkle(...mid(head), ROSE, 9); say(...mid(head), '+10', [255, 206, 218]); gulp = 1; addScore(10); eaten++; grow++;
+        sparkle(...mid(head), MINT, 6); say(...mid(head), '+10', [190, 246, 226]); gulp = 1; addScore(10); eaten++; grow++;
         sparks.splice(i, 1); sparks.push(open());
         if (eaten % 5 === 0) gold = { at: open(), t: 9 };
       }
@@ -706,7 +616,7 @@ window.AWDGames = (() => {
     return {
       layout,
       start(fresh) {
-        dir = [1, 0]; face = mouth = 0; turns = []; acc = 0; grow = fresh ? 3 : 14; eaten = 0; gold = null; fade = 0; sparks = [];
+        dir = [1, 0]; face = 0; turns = []; acc = 0; grow = fresh ? 3 : 14; eaten = 0; gold = null; fade = 0; sparks = [];
         const j = Math.floor(rows * (fresh ? .5 : .78)), i = Math.floor(cols * (fresh ? .3 : .2));
         body = [0, 1, 2, 3, 4].map(k => [i - k, j]).map(wrap); last = wrap([i - 5, j]);
         for (let k = 0; k < (fresh ? 4 : 7); k++) sparks.push(open());
@@ -723,8 +633,6 @@ window.AWDGames = (() => {
         dirty = true; gulp = Math.max(0, gulp - dt * 1.9); tick += dt;
         const want = Math.atan2(dir[1], dir[0]), d = Math.atan2(Math.sin(want - face), Math.cos(want - face));
         face += d * (1 - Math.exp(-dt * 24));
-        const near = Math.min(...sparks.concat(gold ? [gold.at] : []).map(c => far(body[0], c)));
-        mouth += ((near <= 2 ? 1 : 0) - mouth) * (1 - Math.exp(-dt * 14));
         if (fade > 0) { fade -= dt * 1.4; if (fade <= 0) this.start(false); return; }
         if (gold && playing && (gold.t -= dt) <= 0) gold = null;
         step = playing ? Math.max(.055, .105 - eaten * .0011) : .15;
@@ -732,12 +640,11 @@ window.AWDGames = (() => {
         while (acc >= step && !over && fade <= 0) { acc -= step; advance(); }
       },
       draw() {
-        x.fillStyle = 'rgba(190,214,255,.028)'; x.beginPath();
-        for (let j = 0; j < rows; j++) for (let i = j % 2; i < cols; i += 2) x.rect(ox + i * s, oy + j * s, s, s);
-        x.fill();
-        const a = fade > 0 ? fade : 1, o = Math.round(s * .82);
-        sparks.forEach((c, i) => { const [px, py] = mid(c); put(berry(o), px - o / 2, py - o / 2 + Math.sin(tick * 2.6 + i * 1.7) * 1.8, 1 + .05 * Math.sin(tick * 3 + i), a); });
-        if (gold) { const [px, py] = mid(gold.at); put(star(o), px - o / 2, py - o / 2, 1.15 + .12 * Math.sin(tick * 5), gold.t < 2.5 ? .4 + .6 * Math.abs(Math.sin(tick * 8)) : 1); }
+        x.fillStyle = 'rgba(200,220,255,.05)';
+        for (let i = 0; i < cols; i += 2) for (let j = 0; j < rows; j += 2) x.fillRect(ox + (i + .5) * s - 1, oy + (j + .5) * s - 1, 2, 2);
+        const a = fade > 0 ? fade : 1, o = Math.round(s * .42);
+        sparks.forEach((c, i) => { const [px, py] = mid(c); put(orb([MINT, LILAC, ROSE, ICE][i % 4], o), px - o / 2, py - o / 2, .92 + .12 * Math.sin(tick * 3 + i * 1.7), a); });
+        if (gold) { const [px, py] = mid(gold.at); put(orb(HONEY, o), px - o / 2, py - o / 2, 1.6 + .16 * Math.sin(tick * 5), gold.t < 2.5 ? .4 + .6 * Math.abs(Math.sin(tick * 8)) : 1); }
         // Its path as if the page had no edges, then drawn once for each side of an edge it is on.
         const f = over ? 1 : clamp(acc / step, 0, 1), step1 = (p, q, m) => { const d = p - q; return d > m / 2 ? d - m : d < -m / 2 ? d + m : d; };
         const cells = [...body, last], flat = [body[0]], shifts = new Set(['0,0']);
@@ -747,13 +654,12 @@ window.AWDGames = (() => {
         const path = [slide(0), ...flat.slice(1, n - 1), slide(n - 2)].map(mid);
         const prey = sparks.concat(gold ? [gold.at] : []).sort((p, q) => far(body[0], p) - far(body[0], q))[0];
         const look = prey && far(body[0], prey) < 12 ? Math.atan2(step1(prey[1], body[0][1], rows), step1(prey[0], body[0][0], cols)) : null;
-        const beat = tick % 3.4, lick = tick % 2.1;
+        const beat = tick % 3.4;
         x.save(); x.beginPath(); x.rect(ox - 3, oy - 3, cols * s + 6, rows * s + 24); x.clip(); x.globalAlpha = a;
         for (const k of shifts) {
           const [u, v] = k.split(',').map(Number);
           x.save(); x.translate(u * s, v * s);
-          serpent(x, path, s * .78, { angle: face, time: over ? null : tick, look, mouth, dead: over, wave: gulp > 0 ? 1 - gulp : null,
-                                      blink: beat < .16 ? Math.sin(beat / .16 * Math.PI) : 0, tongue: lick < .42 && mouth < .3 ? Math.sin(lick / .42 * Math.PI) : 0 });
+          serpent(x, path, s * .92, { angle: face, look, dead: over, wave: gulp > 0 ? 1 - gulp : null, blink: beat < .16 ? Math.sin(beat / .16 * Math.PI) : 0 });
           x.restore();
         }
         x.restore();
@@ -871,7 +777,7 @@ window.AWDGames = (() => {
     quartz: { title: 'Quartz', make: Quartz, keys: [['\u2190 \u2192', 'move'], ['\u2191', 'turn'], ['\u2193', 'faster'], ['Enter', 'drop']],
               how: 'Fill a line from edge to edge and it breaks' },
     comet: { title: 'Frost Snake', make: Comet, keys: [['\u2190 \u2191 \u2193 \u2192', 'steer']],
-             how: 'Eat the berries, and never bite your own tail' },
+             how: 'Eat the lights, and never bite your own tail' },
     raincatcher: { title: 'Raincatcher', make: Raincatcher, keys: [['\u2190 \u2192', 'move'], ['\u2193', 'dash']],
                    how: 'Catch the files, let the red ones by' },
   };
@@ -1090,8 +996,8 @@ window.AWDGames = (() => {
         map.forEach((line, j) => [...line].forEach((ch, i) => { if (ch !== '.') put(block(TINTS[+ch], b - 2, j < 2, scale * 1.01), i * b + 2, h - (5 - j) * b + 1, 1, 1, g); }));
       } else if (which === 'comet') {
         const path = Array.from({ length: 15 }, (_, i) => [w * .74 - i * 5.2, h * .52 + Math.sin(i * .62 + .4) * 11]);
-        serpent(g, path, 13, { angle: -.15 });
-        put(berry(13, scale * 1.01), w * .84, h * .30, 1, 1, g);
+        serpent(g, path, 14, { angle: -.15 }, scale * 1.01);
+        put(orb(MINT, 9, scale * 1.01), w * .86, h * .26, .8, 1, g); put(orb(HONEY, 9, scale * 1.01), w * .16, h * .16, .7, 1, g);
       } else {
         const r = Raincatcher();
         put(r.file('note', MINT, scale * 1.01), 4, -4, .42, 1, g); put(r.file('play', HONEY, scale * 1.01), 48, 0, .42, 1, g); put(r.file('down', ICE, scale * 1.01), 26, 10, .42, 1, g);
