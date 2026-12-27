@@ -1075,6 +1075,38 @@ def save_thumbnail(url, dest_path_no_ext):
     return dest_path
 
 
+def picture_name(title, number=None, limit=60):
+    """A file name for one picture of a post. A long caption is cut short, but never its number: every picture of
+    a post was given the one name, the "(1)", "(2)" being what was cut off, and each took the last one's place."""
+    title = (title or "").strip()
+    tail = re.search(r"\s*\((\d+)\)$", title)
+    if tail:
+        title, number = title[:tail.start()], tail.group(1)
+    base = re.sub(r"[^\w\-. ]", "_", title)[:limit].strip(" .") or "image"
+    return "%s (%s)" % (base, number) if number else base
+
+
+def save_picture(url, folder, name):
+    """Saves a picture as it is, under a name of its own: never over another file, unless that is this very picture."""
+    data, content_type = _fetch_thumbnail_bytes(url, with_content_type=True)
+    ext, n = _image_extension(url, content_type), 1
+    while True:
+        path = os.path.join(folder, "%s%s%s" % (name, "" if n == 1 else "-%d" % n, ext))
+        try:
+            with open(path, "xb") as f:
+                f.write(data)
+            return path
+        except FileExistsError:
+            try:
+                if os.path.getsize(path) == len(data):
+                    with open(path, "rb") as f:
+                        if f.read() == data:
+                            return path
+            except OSError:
+                pass
+            n += 1
+
+
 def range_ydl_opts(time_range):
     """Build the yt-dlp options that trim a download to a specific time window."""
     if not time_range:

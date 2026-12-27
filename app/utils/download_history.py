@@ -30,10 +30,25 @@ def register_listener(fn):
     _listeners.append(fn)
 
 
+def _one_per_picture(entries):
+    """Without the older entries of a picture's file: up to 3.3.0 the pictures of a post could be saved over each
+    other, and each was listed though only the last (the newest entry) was there."""
+    seen, out = set(), []
+    for e in entries:
+        path = e.get("file_path") if isinstance(e, dict) and e.get("kind") == "image" else None
+        if path:
+            key = os.path.normcase(path)
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(e)
+    return out
+
+
 def load():
     try:
         data = secure_store.read_json(HISTORY_PATH)
-        return data if isinstance(data, list) else []
+        return _one_per_picture(data) if isinstance(data, list) else []
     except FileNotFoundError:
         return []
     except Exception:
@@ -53,7 +68,7 @@ def add_entry(kind, title, file_path, folder_path, size_bytes=0):
         "size_bytes": size_bytes,
         "completed_at": time.time(),
     })
-    _save(entries[:MAX_ENTRIES])
+    _save(_one_per_picture(entries)[:MAX_ENTRIES])
     for fn in _listeners:
         try:
             fn()

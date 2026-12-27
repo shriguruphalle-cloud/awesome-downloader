@@ -837,24 +837,15 @@ class ImagesTab(QWidget):
         threading.Thread(target=self._download_thread, args=(selected, save_dir), daemon=True).start()
 
     def _download_thread(self, selected, save_dir):
-        base_name = re.sub(r"[^\w\-. ]", "_", self.post_title or "image")[:60]
         saved = 0
         for i, item in enumerate(selected, start=1):
             self._download_progress_sig.emit(f"Downloading {i} of {len(selected)}...")
-            suffix = f"_{i}" if len(selected) > 1 else ""
-            if item.get("title") and item["title"] != self.post_title:
-                # pictures from many posts (an account) are named by post
-                base_name = re.sub(r"[^\w\-. ]", "_", item["title"])[:60]
-                suffix = ""
-            # No extension here on purpose -- save_thumbnail appends the real
-            # one from the source image (it saves the original bytes rather
-            # than re-encoding everything to JPEG, which was silently costing
-            # a second generation of lossy compression on every save).
-            dest_base = os.path.join(save_dir, f"{base_name}{suffix}")
+            title = item.get("title") or self.post_title or "image"
+            same = sum(1 for other in selected if (other.get("title") or self.post_title or "image") == title) > 1
             try:
-                dest = downloader.save_thumbnail(item["url"], dest_base)
+                dest = downloader.save_picture(item["url"], save_dir, downloader.picture_name(title, i if same else None))
                 size_bytes = os.path.getsize(dest) if os.path.exists(dest) else 0
-                download_history.add_entry("image", item["title"] or base_name, dest, save_dir, size_bytes)
+                download_history.add_entry("image", title, dest, save_dir, size_bytes)
                 saved += 1
             except Exception:
                 logger.exception("Failed to save image %s", item["url"])
