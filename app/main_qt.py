@@ -163,20 +163,25 @@ def main():
     video_tab_index = win.tabs.indexOf(video_tab)
 
     def _open_in_video_tab(url):
-        # Adds the page to the Video tab's queue rather than driving a
-        # single shared form. The Video tab now stacks fetched links, so
-        # hitting the browser's download button several times lines them
-        # all up instead of each one replacing the last.
+        # The latest video opens in the form, ready for its settings; the one
+        # that was there moves to the queue, so pressing Download on several
+        # still lines them all up.
         win.tabs.setCurrentIndex(video_tab_index)
-        video_tab.queue_url(url)
+        video_tab.open_latest(url)
+
+    def _media_from_browser(title, entries):
+        win.tabs.setCurrentIndex(video_tab_index)
+        if len(entries) == 1:
+            video_tab.open_latest(entries[0]["url"], entries[0].get("title") or title, entries[0])
+        else:
+            video_tab.stack_found(title, entries)
 
     # The overlay button (inside the embedded page) hands its page URL to
     # the Video tab's own fetch flow. Direct file downloads (the browser's
     # own download interception) get their progress card from download_tab
     # directly -- no wiring needed here for those.
     browser_tab.open_in_video_tab.connect(_open_in_video_tab)
-    browser_tab.media_found.connect(
-        lambda title, entries: (win.tabs.setCurrentIndex(video_tab_index), video_tab.stack_found(title, entries)))
+    browser_tab.media_found.connect(_media_from_browser)
     browser_tab.fullscreen_requested.connect(win.set_video_fullscreen)
 
     # A magnet link opened in the browser, or a .torrent it downloaded, goes

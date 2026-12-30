@@ -450,8 +450,7 @@ class VideoTab(QWidget):
     # through QVariantMap, which requires string keys and silently fails
     # ("Cannot copy-convert ... to C++") for this shape; `object` passes
     # the Python dict through untouched instead.
-    _fetch_done_sig = Signal(str, str, int, object, object, object, bool)
-    _fetch_error_sig = Signal(str)
+    _form_result_sig = Signal(str, str, object)     # link, "done" | "playlist" | "error", what came of it
     # Every download signal carries its job id as the first argument: several
     # downloads run at once now, so a bare "progress = 40%" is meaningless
     # without saying *which* card it belongs to.
@@ -484,7 +483,6 @@ class VideoTab(QWidget):
     # The same, arriving through the form's Fetch rather than a paste --
     # there is no card to replace yet, so the handler makes one. (url, title,
     # entries)
-    _form_playlist_sig = Signal(str, str, object)
     # "Sign in inside this app" from the sign-in dialog -- main_qt switches
     # to the Browser tab, same as it does for the Images tab.
     # A link to sign in for: the Browser tab opens it, so the site's own
@@ -527,6 +525,8 @@ class VideoTab(QWidget):
         # the card itself now lives in download_tab, keyed by this same id.
         self._jobs = {}
         self._last_fetch_url = ""
+        self._fetching = None       # the link the form is waiting for: (link, "fetch" | "split"), or None
+        self._latest = None         # the one the Browser sent last, while it's in the form: link, title, entry
         # Thin queue lines under the form -- links lined up but not started.
         self._queue_strips = []
         # Guards the textChanged handler while it clears the field itself,
@@ -548,8 +548,7 @@ class VideoTab(QWidget):
         # at the same moment.
         self._thumb_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="awd-thumb")
 
-        self._fetch_done_sig.connect(self._on_fetch_done)
-        self._fetch_error_sig.connect(self._on_fetch_error)
+        self._form_result_sig.connect(self._on_form_result)
         self._progress_sig.connect(self._update_progress)
         self._download_done_sig.connect(self._on_download_done)
         self._download_error_sig.connect(self._on_download_error)
@@ -561,7 +560,6 @@ class VideoTab(QWidget):
         self._playlist_sig.connect(self._on_playlist)
         self._split_sig.connect(self._on_split)
         self._split_progress_sig.connect(self.status_label_set)
-        self._form_playlist_sig.connect(self._on_form_playlist)
         self._cookie_notice_sig.connect(self._on_cookie_fallback)
         downloader.cookie_fallback_listeners.append(self._cookie_notice_sig.emit)
 
@@ -949,6 +947,9 @@ class VideoTab(QWidget):
         # a picture to Images, a magnet to Torrent; an Instagram account, its
         # stories or a post -- which can hold pictures and videos together --
         # is read and sorted first.
+        if self._latest and self._latest["url"] != url:
+            self._latest = None
+        self._fetching = None
         route = link_router.classify(url)
         if route.tab in (link_router.IMAGES, link_router.TORRENT):
             self._hand_over(route, [url])
@@ -956,13 +957,18 @@ class VideoTab(QWidget):
         if route.tab in (link_router.SPLIT, link_router.POST) or route.kind == "ig_reel":
             # a reel too: signed out, it's read from its own page (yt-dlp needs a sign-in)
             self._last_fetch_url = url
+            self._fetching = (url, "split")
             self._start_split(url, route, "form")
             return
 
         # Held so _on_fetch_done can build the row against the URL that was
         # actually fetched -- the entry field is cleared the moment a row
         # lands, so it cannot be read back at that point.
+        self._read_into_form(url)
+
+    def _read_into_form(self, url):
         self._last_fetch_url = url
+        self._fetching = (url, "fetch")
         self.status_label.setText("Fetching info...")
         self.fetch_btn.setEnabled(False)
         self.fetch_btn.set_busy(True)
@@ -982,7 +988,7 @@ class VideoTab(QWidget):
                 # The form describes one video; a playlist goes to the queue,
                 # one card per video.
                 entries = downloader.playlist_entries(info, self._cookies_from_browser())
-                self._form_playlist_sig.emit(url, info.get("title") or "", entries)
+                self._form_result_sig.emit(url, "playlist", (url, info.get("title") or "", entries))
                 return
             title = info.get("title", "Unknown title")
             uploader = info.get("uploader") or info.get("channel") or ""
@@ -995,11 +1001,33 @@ class VideoTab(QWidget):
                 f.get("acodec") not in (None, "none") for f in (info.get("formats") or [])))
             thumbnail_url = downloader.best_thumbnail_url(info)
             thumb_image = downloader.fetch_thumbnail_image(thumbnail_url)
-            self._fetch_done_sig.emit(title, uploader, duration, height_sizes,
-                                       thumb_image, thumbnail_url, is_image)
+            self._form_result_sig.emit(url, "done", (title, uploader, int(duration), height_sizes,
+                                                     thumb_image, thumbnail_url, is_image))
         except Exception as e:
             logger.exception("Fetch failed for %s", url)
-            self._fetch_error_sig.emit(str(e))
+            self._form_result_sig.emit(url, "error", (str(e),))
+
+    def _on_form_result(self, url, kind, args):
+        """What a lookup for the form brought back -- unless the form has moved on to another link since."""
+        if self._fetching != (url, "fetch"):
+            return
+        self._fetching = None
+        latest = self._latest
+        if kind == "playlist":
+            self._on_form_playlist(*args)
+        elif kind == "done":
+            if latest and latest["title"]:
+                args = (latest["title"],) + tuple(args[1:])     # a bare stream has no name of its own
+            self._on_fetch_done(*args)
+        elif latest and not errors.needs_sign_in(args[0]):
+            # Sent by the Browser: it waits in the queue, which says what's wrong, with no dialog in the way.
+            self._clear_form_for_next()
+            if latest["entry"]:
+                self.stack_found(latest["title"], [latest["entry"]])
+            else:
+                self.queue_links([url])
+        else:
+            self._on_fetch_error(args[0])
 
     def _on_fetch_done(self, title, uploader, duration, height_sizes, thumb_image, thumbnail_url, is_image):
         if is_image and thumbnail_url:
@@ -1626,6 +1654,11 @@ class VideoTab(QWidget):
         if payload is None:
             QMessageBox.warning(self, config.APP_NAME, err)
             return
+        self._form_to_queue(payload)
+        self.status_label.setText("Queued. Paste the next link.")
+        self._clear_form_for_next()
+
+    def _form_to_queue(self, payload):
         self._drop_cards_for_url(payload["url"])
         strip = self._add_queue_strip(payload)
         strip.fetched = {
@@ -1633,8 +1666,53 @@ class VideoTab(QWidget):
             "duration": self.duration, "height_sizes": dict(self.height_sizes or {}),
             "thumbnail_url": self.thumbnail_url, "is_image": self.is_image_mode,
         }
-        self.status_label.setText("Queued. Paste the next link.")
+
+    def _bank_form(self):
+        """Whatever the form holds goes to the queue, with the settings made for it, leaving the form free."""
+        fetching, latest, self._fetching = self._fetching, self._latest, None
+        if fetching:
+            # Not read yet. An account or a post finds its own way to the queue when it is (_on_split).
+            if fetching[1] == "fetch":
+                if latest and latest["entry"]:
+                    self.stack_found(latest["title"], [latest["entry"]])
+                else:
+                    self.queue_links([fetching[0]])
+        elif self.info_card.isVisibleTo(self):
+            payload, _err = self._current_form_payload()
+            if payload is None:                         # a clip range that makes no sense: the whole video, then
+                self.range_check.setChecked(False)
+                payload, _err = self._current_form_payload()
+            payload["url"] = self._last_fetch_url or payload["url"]
+            self._form_to_queue(payload)
         self._clear_form_for_next()
+
+    def open_latest(self, url, title="", entry=None):
+        """The Browser's Download button: the video opens in the form, ready for its quality, format and clip,
+        and the one that was there moves to the queue. `title` and `entry` come with a stream the page played,
+        which can be downloaded even when nothing more can be read about it."""
+        loaded = self._last_fetch_url if self.info_card.isVisibleTo(self) else ""
+        here = self._fetching or loaded
+        if url in (loaded, self._fetching[0] if self._fetching else "") or (
+                here and self._latest and self._latest["asked"] == url):
+            return                      # it's the one already here
+        self._bank_form()
+        for other in self._queue_strips:
+            other.set_selected(False)
+        card = next((c for c in self._queue_strips if c.payload["url"] == url), None)
+        self._latest = {"url": url, "asked": url, "title": title, "entry": entry}
+        if card is not None:
+            cached = None if card._pending else getattr(card, "fetched", None)
+            if cached and (cached.get("height_sizes") or cached.get("is_image")):
+                self._on_card_selected(card)
+                self._on_strip_remove(card)
+                self.status_label.setText("Loaded: %s" % (cached.get("title") or url))
+                return
+            self._on_strip_remove(card)
+        if entry is not None:
+            self._fill_link(url)
+            self._read_into_form(url)
+        else:
+            self.open_link(url)
 
     def _add_queue_strip(self, payload, index=None, reveal=True):
         strip = _QueueCard(payload, preferred=self._preferred_height())
@@ -1702,6 +1780,7 @@ class VideoTab(QWidget):
             # never had its formats read: read them now.
             self.on_fetch()
             return
+        self._fetching = None
         # Everything the form needs was read when the card was stacked: fill
         # it straight away instead of asking the site again.
         self._last_fetch_url = card.payload["url"]
@@ -1819,7 +1898,10 @@ class VideoTab(QWidget):
 
     def _on_split(self, url, res, err, how):
         route = link_router.classify(url)
+        if how == "form" and self._fetching != (url, "split"):
+            how = "queue"               # the form has gone on to another link
         if how == "form":
+            self._fetching = None
             self.fetch_btn.setEnabled(True)
             self.fetch_btn.set_busy(False)
         if res is None:
@@ -1835,11 +1917,14 @@ class VideoTab(QWidget):
         direct = any(x in videos[0]["url"] for x in ("cdninstagram.com", "fbcdn.net", "v.redd.it", ".m3u8",
                                                       ".mp4")) if len(videos) == 1 else False
         if how == "form" and len(videos) == 1 and not images and not direct:
-            self._last_fetch_url = url
-            self.status_label.setText("Fetching info...")
-            self.fetch_btn.setEnabled(False)
-            self.fetch_btn.set_busy(True)
-            threading.Thread(target=self._fetch_thread, args=(url,), daemon=True).start()
+            self._read_into_form(url)
+            return
+        if how == "form" and len(videos) == 1 and not images and self._latest:
+            entry = videos[0]
+            self._latest = {"url": entry["url"], "asked": url, "title": entry.get("title") or res["title"] or "",
+                            "entry": entry}
+            self._fill_link(entry["url"])
+            self._read_into_form(entry["url"])
             return
         if how == "form":
             self._clear_form_for_next()
@@ -1862,13 +1947,16 @@ class VideoTab(QWidget):
     def open_link(self, url):
         """A link handed over from another tab: fetched exactly as if it had
         been pasted here."""
+        self._fill_link(url)
+        self.on_fetch()
+
+    def _fill_link(self, url):
         self._suppress_url_change = True
         try:
             self.url_entry.setText(url)
         finally:
             self._suppress_url_change = False
         self._previous_url_text = url
-        self.on_fetch()
 
     def stack_found(self, title, entries, note=""):
         """Videos the Images tab found in an account, story or post."""
@@ -1876,17 +1964,6 @@ class VideoTab(QWidget):
         text = "Stacked %d video%s from %s." % (added, "" if added == 1 else "s", title or "the link")
         self.status_label.setText(text + (" " + note if note else ""))
         return added
-
-    def queue_url(self, url):
-        """Entry point for the Browser tab's download button.
-
-        This used to write the link into the URL field and press Fetch. Once
-        the field started stacking whatever it was given, that wrote the link,
-        stacked it, cleared the field, and then ran Fetch against an empty
-        field -- which fell through to the clipboard and put up a "Paste a
-        link first" dialog over a queue that had in fact just worked. Stacking
-        it directly is what the button always meant."""
-        self.queue_links([url])
 
     def on_download(self):
         """Starts the link currently in the form.
@@ -1916,6 +1993,7 @@ class VideoTab(QWidget):
     def _clear_form_for_next(self):
         """Puts the tab back into 'ready for the next link' state -- the URL
         box is cleared and focused, and the fetched-info panels collapse."""
+        self._fetching = self._latest = None
         self.url_entry.clear()
         self.url_entry.setFocus()
         self.info_card.setVisible(False)
@@ -1994,7 +2072,18 @@ class VideoTab(QWidget):
         # Links still waiting in the queue (a started one has left it for the
         # Download tab) have nothing on disk to resume -- they simply have to
         # still be in the queue next time, which is what this remembers.
-        video_queue_state.save([card.to_entry() for card in self._queue_strips])
+        # So does the Browser's latest, waiting in the form.
+        waiting = [card.to_entry() for card in self._queue_strips]
+        if self._latest and all(e["url"] != self._latest["url"] for e in waiting):
+            payload = None
+            if self.info_card.isVisibleTo(self):
+                payload, _err = self._current_form_payload()
+            if payload is None:
+                payload = self._blank_payload(self._latest["url"])
+                payload["title"] = self._latest["title"] or self._latest["url"]
+            payload["url"] = self._latest["url"]
+            waiting.append(video_queue_state.to_entry(payload, sorted(self.height_sizes or {}, reverse=True)))
+        video_queue_state.save(waiting)
 
     def _restore_queue(self):
         """Puts back the links that were still stacked when the app closed.
